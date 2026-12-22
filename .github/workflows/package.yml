@@ -1,0 +1,58 @@
+name: Zalỏ IPA (draft)
+# Puts the two dylibs of a finished "Chat composer" run into the repo's own last IPA and
+# leaves the result in a draft release: seen by the owner only until it is published by hand.
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: Number of the Chat composer run
+        required: true
+permissions:
+  contents: read
+jobs:
+  ipa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN: ${{ inputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: composer-arm64
+          path: build
+          run-id: ${{ inputs.run }}
+          github-token: ${{ github.token }}
+      - name: Pack
+        run: |
+          set -euo pipefail
+          (cd build && sha256sum -c component.sha256)
+          version="$(strings -a build/ZaloPV.dylib | grep -xE '3\.[0-9]+\.[0-9]+' | sort -V | tail -1)"
+          test -n "$version"
+          sha="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" --jq .head_sha)"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" --jq .head_branch)" = main
+          gh release download v3.35.1 -R "$GITHUB_REPOSITORY" -p 'Zalo-3.35.1.ipa*' -D base
+          (cd base && sha256sum -c Zalo-3.35.1.ipa.sha256)
+          mkdir w && cd w && unzip -q ../base/Zalo-3.35.1.ipa
+          app=Payload/Zalo.app
+          for f in ZaloPV ZaloPVCompat; do test -f "$app/Frameworks/$f.dylib"; cp "../build/$f.dylib" "$app/Frameworks/$f.dylib"; done
+          # The extension must already load the second one.
+          grep -qa ZaloPVCompat.dylib "$app/PlugIns/NotificationServiceExtension.appex/NotificationServiceExtension"
+          python3 -I - "$app/Info.plist" ../Packaging/liquidglass.plist <<'PY'
+          import plistlib, sys
+          with open(sys.argv[1], 'rb') as f: d = plistlib.load(f)
+          with open(sys.argv[2], 'rb') as f: d.update(plistlib.load(f))
+          with open(sys.argv[1], 'wb') as f: plistlib.dump(d, f, fmt=plistlib.FMT_BINARY)
+          PY
+          out="Zalo-$version.ipa"
+          zip -qry -X "../$out" Payload
+          cd .. && unzip -tq "$out" && sha256sum "$out" > "$out.sha256" && cat "$out.sha256"
+          gh release create "draft-$version" -R "$GITHUB_REPOSITORY" --draft --target "$sha" --title "Zalỏ $version (nháp, chưa thử trên iPhone)" \
+            --notes "Bản dựng từ $sha. Chưa thử trên iPhone thật. Cần ký lại trước khi cài." \
+            "$out" "$out.sha256" build/ZaloPV.dylib build/ZaloPVCompat.dylib

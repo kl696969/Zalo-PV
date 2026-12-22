@@ -28,7 +28,7 @@ NSString *const PVReplyKeyAway = @"pvar.away";
 NSString *const PVReplyKeyRules = @"pvar.rules";
 NSString *const PVReplyKeyCooldown = @"pvar.cooldown";
 NSString *const PVReplyKeyAlways = @"pvar.always";
-NSString *const PVNotifyKeyBackground = @"pvnotify.bg";
+NSString *const PVNotifyKeyBackground = @"pvnotify.awake";
 static NSString *const kLastReplied = @"pvar.last";
 
 static id PVGet(id obj, NSString *key) {
@@ -59,6 +59,8 @@ static NSString *PVFold(NSString *s) {
     NSTimer *_watch;
     AVAudioPlayer *_silence;      // only on PVAudioQueue
     _Atomic BOOL _wantSilence;
+    BOOL _honest;                 // this time in the background, Zalo's network core knows of it
+    NSDate *_ticked; int _mute;   // main thread: the watch below
     CXCallObserver *_calls;
     NSMutableArray<NSString *> *_log;
     NSMutableSet<NSString *> *_pending;
@@ -77,7 +79,7 @@ static NSString *PVFold(NSString *s) {
     [NSUserDefaults.standardUserDefaults registerDefaults:@{
         PVReplyKeyEnabled : @NO,
         PVReplyKeyAlways : @NO,
-        PVNotifyKeyBackground : @YES,
+        PVNotifyKeyBackground : @NO,
         PVReplyKeyCooldown : @120,
         PVReplyKeyAway : @"Chào bạn, mình đang bận và sẽ trả lời sớm nhất có thể nhé.",
         PVReplyKeyRules : @[
@@ -181,6 +183,7 @@ extern CFTypeRef SecTaskCopyValueForEntitlement(PVSecTaskRef task, CFStringRef e
 /// Native and our own banners for the same chat must not pile up: a native
 /// notification with real text wins; an empty or generic one ("stub") goes.
 static BOOL PVIsStub(UNNotificationContent *c) {
+    if (c.userInfo[@"pvquiet"]) return YES;   // silenced by the extension, about to go
     NSString *body = [c.body ?: @"" stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (!c.title.length && !body.length) return YES;
     return PVIsGenericNotice(body);
@@ -213,6 +216,11 @@ static BOOL PVSameMessage(UNNotification *n, NSString *thread, NSString *title, 
     NSString *nt = PVTrim(n.request.content.title);
     return !title.length || !nt.length || [nt containsString:title] || [title containsString:nt] || [nb containsString:title];
 }
+// The message's number, written on our banners and on the pushes that may meet them.
+static NSString *PVNoticeNumber(UNNotification *n) {
+    id mark = n.request.content.userInfo[@"pvgid"];
+    return [mark isKindOfClass:NSString.class] && [mark length] ? mark : nil;
+}
 + (void)collapseFor:(NSString *)thread { [self collapseFor:thread title:nil body:nil gid:0]; }
 + (void)collapseFor:(NSString *)thread title:(NSString *)title body:(NSString *)body gid:(long long)gid {
     if (!thread.length) return;
@@ -226,17 +234,22 @@ static BOOL PVSameMessage(UNNotification *n, NSString *thread, NSString *title, 
             if ([n.request.identifier hasPrefix:@"pv.msg."] && PVSameChat(n, thread) && (!shown || [n.date compare:shown] == NSOrderedDescending)) shown = n.date;
         for (UNNotification *n in list) {
             NSString *ident = n.request.identifier ?: @"";
-            if ([ident hasPrefix:@"pv.msg."]) { if (PVSameChat(n, thread)) [ours addObject:ident]; continue; }
+            if ([ident hasPrefix:@"pv.msg."]) {   // of this message only, when both carry a number
+                NSString *mine = PVNoticeNumber(n);
+                if (PVSameChat(n, thread) && (!mine || !number || [mine isEqualToString:number])) [ours addObject:ident];
+                continue;
+            }
             if ([ident hasPrefix:@"pv"]) continue;
             // "Bạn có thông báo mới" names no chat. The extension writes the message's number
             // on it; without one, the notice that came along with ours is the same message.
             if (body.length && PVIsStub(n.request.content)) {
-                id mark = n.request.content.userInfo[@"pvgid"];
-                BOOL numbered = [mark isKindOfClass:NSString.class] && number;
+                NSString *mark = PVNoticeNumber(n);
+                BOOL numbered = mark && number;
                 if (numbered ? [mark isEqualToString:number] : shown && fabs([n.date timeIntervalSinceDate:shown]) < 15) { [stubs addObject:ident]; continue; }
             }
             if (PVSameChat(n, thread) && PVIsStub(n.request.content)) [stubs addObject:ident];
-            else if (PVSameMessage(n, thread, title, body) && !PVIsStub(n.request.content)) nativeWithText = YES;
+            else if (!PVIsStub(n.request.content) && (PVNoticeNumber(n) && number ? [PVNoticeNumber(n) isEqualToString:number]
+                                                                                 : PVSameMessage(n, thread, title, body))) nativeWithText = YES;
         }
         NSMutableArray *drop = [stubs mutableCopy];
         if (nativeWithText) [drop addObjectsFromArray:ours];   // Zalo's own text is the one to keep
@@ -426,6 +439,7 @@ static BOOL PVIsGenericPushBody(NSString *body) { return PVIsGenericNotice(body)
 // connection) alive while it is in the background. Music in other apps keeps
 // playing; nothing shows on the lock screen.
 - (void)enteredBackground {
+    _ticked = nil; _mute = 0;
     if (!self.keepAlive || [self inCall]) return;
     [self startSilence];
     // Zalo's own audio code may switch the session off as it goes to the
@@ -445,8 +459,24 @@ static BOOL PVIsGenericPushBody(NSString *body) { return PVIsGenericNotice(body)
     }
 }
 
-- (BOOL)keepsSocket { return self.keepAlive; }
+- (BOOL)keepsSocket { return self.keepAlive && !_honest; }
+// Zalo's network core is told "in the background" after all. As long as it believes the app
+// is open, the server sends nothing through Apple; and once iOS has frozen the app, the
+// connection it trusts is a dead one: messages wait unseen, and "answered" never reaches
+// the caller, whose phone goes on ringing.
+- (void)tellNetworkTheTruth:(NSString *)why {
+    if (!NSThread.isMainThread) { dispatch_async(dispatch_get_main_queue(), ^{ [self tellNetworkTheTruth:why]; }); return; }
+    if (!self.keepsSocket || UIApplication.sharedApplication.applicationState == UIApplicationStateActive) return;
+    _honest = YES;
+    PVUNoticeAwake(NO);
+    Class c = NSClassFromString(@"ChatSocketStreamManager");
+    SEL shared = NSSelectorFromString(@"sharedChatSocketStreamManager"), update = NSSelectorFromString(@"updateApplicationState");
+    id m = [c respondsToSelector:shared] ? ((id (*)(id, SEL))objc_msgSend)(c, shared) : nil;
+    if ([m respondsToSelector:update]) ((void (*)(id, SEL))objc_msgSend)(m, update);
+    PVLog(@"net: background told, %@", why);
+}
 - (void)becameActive {
+    _honest = NO;
     PVUNoticeAwake(NO);
     [self stopSilence];
     [PVAutoReply checkPermission];
@@ -500,7 +530,7 @@ static BOOL PVIsGenericPushBody(NSString *body) { return PVIsGenericNotice(body)
 - (void)startSilence { [self startSilenceAgain:NO]; }
 - (void)startSilenceAgain:(BOOL)again {
     _wantSilence = YES;
-    if (self.notifies) PVUNoticeAwake(YES);   // renewed every four seconds by the watch below
+    if (self.notifies && !_honest) PVUNoticeAwake(YES);   // renewed every four seconds by the watch below
     dispatch_async(PVAudioQueue(), ^{
         if (!self->_wantSilence) return;
         if (again) [self->_silence stop];
@@ -519,7 +549,13 @@ static BOOL PVIsGenericPushBody(NSString *body) { return PVIsGenericNotice(body)
     // Whatever stops it (a voice message, another app), start again before iOS freezes Zalo.
     if (!_watch) _watch = [NSTimer scheduledTimerWithTimeInterval:4 repeats:YES block:^(NSTimer *t) {
         if (UIApplication.sharedApplication.applicationState != UIApplicationStateBackground || !self.keepAlive) return;
-        if (![self inCall]) [self startSilence];
+        NSDate *before = self->_ticked;
+        self->_ticked = NSDate.date;
+        if ([self inCall]) { self->_mute = 0; return; }
+        self->_mute = self->_holdsAudio ? 0 : self->_mute + 1;
+        if (before && -before.timeIntervalSinceNow > 15) [self tellNetworkTheTruth:@"was frozen"];
+        else if (self->_mute >= 3) [self tellNetworkTheTruth:@"not kept awake"];
+        [self startSilence];
     }];
 }
 
@@ -626,7 +662,8 @@ static BOOL PVZaloMuted(NSString *thread, BOOL group, id chat) {
         c.sound = UNNotificationSound.defaultSound;
         if (@available(iOS 15.0, *)) c.interruptionLevel = UNNotificationInterruptionLevelActive;
         c.threadIdentifier = thread;
-        c.userInfo = @{ @"pv" : @1 };
+        NSString *mark = number > 0 ? [NSString stringWithFormat:@"%lld", number] : @"";
+        c.userInfo = @{ @"pv" : @1, @"pvgid" : mark };
         UNNotificationRequest *r = [UNNotificationRequest requestWithIdentifier:[@"pv.msg." stringByAppendingString:mkey] content:c trigger:nil];
         UNUserNotificationCenter *nc = UNUserNotificationCenter.currentNotificationCenter;
         [PVAutoReply wrapNotificationDelegate:nc.delegate];
@@ -636,7 +673,8 @@ static BOOL PVZaloMuted(NSString *thread, BOOL group, id chat) {
             for (UNNotification *n in list) {
                 NSString *ident = n.request.identifier ?: @"";
                 if ([ident hasPrefix:@"pv"] || PVIsStub(n.request.content)) continue;
-                if (-n.date.timeIntervalSinceNow < 120 && PVSameMessage(n, thread, title, body)) { PVLog(@"notify: native already shown"); return; }
+                NSString *theirs = PVNoticeNumber(n);
+                if (-n.date.timeIntervalSinceNow < 120 && (theirs && mark.length ? [theirs isEqualToString:mark] : PVSameMessage(n, thread, title, body))) { PVLog(@"notify: native already shown"); return; }
             }
             [nc addNotificationRequest:r withCompletionHandler:^(NSError *e) {
                 if (e) { PVLog(@"notify: error %ld", (long)e.code); return; }

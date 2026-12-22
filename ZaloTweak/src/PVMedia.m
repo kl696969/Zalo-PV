@@ -849,7 +849,7 @@ static void PVModelURLs(void *obj, int depth, NSMutableArray<NSURL *> *out, NSMu
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return s == 0 ? 4 : MAX(1, (NSInteger)_items.count); }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s { return s == 0 ? @"Story, ảnh, video Nhật ký" : @"Video vừa xem trong Zalo"; }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
-    if (s == 0) return @"Gửi nguyên độ phân giải: ảnh và video gửi đi ở chất lượng gốc (Zalo vẫn có thể giới hạn dung lượng hoặc độ dài video). Khi xem Story, ảnh hay video toàn màn hình sẽ có nút ⬇︎ để tải về Ảnh. Xem Story ẩn danh: người đăng không thấy bạn trong danh sách đã xem (bật trước khi mở Story; lượt xem đã gửi trước đó không gỡ được).";
+    if (s == 0) return @"Gửi nét nhất: ảnh và video luôn gửi ở mức cao nhất tài khoản được dùng: HD, hoặc bản gốc nếu tài khoản có gói zCloud trả phí. Muốn gửi đúng bản gốc mà không có gói, hãy gửi ảnh dưới dạng tệp. Khi xem Story, ảnh hay video toàn màn hình sẽ có nút ⬇︎ để tải về Ảnh. Xem Story ẩn danh: người đăng không thấy bạn trong danh sách đã xem (bật trước khi mở Story; lượt xem đã gửi trước đó không gỡ được).";
     return @"Kiểm tra thời gian và nguồn trước khi chọn. Danh sách gần đây có thể chứa clip tải trước. Nút Tệp cho phép chọn video gốc để lưu vào Ảnh.";
 }
 - (void)safariToggled:(UISwitch *)sw { [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:PVLinkKeySafari]; }
@@ -873,8 +873,8 @@ static void PVModelURLs(void *obj, int depth, NSMutableArray<NSURL *> *out, NSMu
         return c;
     }
     if (ip.section == 0 && ip.row == 2) {
-        c.textLabel.text = @"Gửi ảnh, video nguyên độ phân giải";
-        c.detailTextLabel.text = @"Không để Zalo nén khi gửi";
+        c.textLabel.text = @"Gửi ảnh, video nét nhất";
+        c.detailTextLabel.text = @"HD. Bản gốc cần gói zCloud trả phí";
         c.imageView.image = PVTile(@"photo.badge.checkmark");
         UISwitch *sw = [UISwitch new]; sw.onTintColor = PVBizOrange();
         sw.on = PVMedia.shared.sendOriginal;

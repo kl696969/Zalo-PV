@@ -340,7 +340,7 @@ static NSURL *PVXMakeBackup(NSString **problem, unsigned long long *bytesOut,
     unsigned long long total = 0;
     NSArray *files = PVXCollect(&total);
     if (!files.count) { if (problem) *problem = @"Không tìm thấy dữ liệu để sao lưu"; return nil; }
-    NSDateFormatter *df = [NSDateFormatter new]; df.dateFormat = @"yyyyMMdd-HHmm";
+    NSDateFormatter *df = [NSDateFormatter new]; df.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"]; df.dateFormat = @"yyyyMMdd-HHmm";
     NSString *name = [@"ZaloBackup-" stringByAppendingString:[df stringFromDate:NSDate.date]];
     NSURL *outDir = [[PVXHome() URLByAppendingPathComponent:@"Documents"] URLByAppendingPathComponent:@"PVBackup" isDirectory:YES];
     name = [name stringByAppendingFormat:@"-%@", [NSUUID.UUID.UUIDString substringToIndex:8]];

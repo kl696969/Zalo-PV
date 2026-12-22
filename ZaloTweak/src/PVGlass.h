@@ -19,6 +19,13 @@ FOUNDATION_EXPORT BOOL PVGlassHeaderOn(void);
 /// MenuButton (the bubble) is given its background image: returns the image to
 /// really set (nil while glass bubbles are on), and keeps the original.
 FOUNDATION_EXPORT UIImage *PVGlassBubbleImage(UIButton *bubble, UIImage *image, UIControlState state);
+/// The same for Zalo's own light-and-dark pair of pictures, which is no UIImage.
+FOUNDATION_EXPORT id PVGlassBubblePair(UIButton *bubble, id pair, UIControlState state);
+/// The settings Zalo draws the next bubble picture from (its margins); nil when done.
+FOUNDATION_EXPORT void PVGlassBubblePlan(id config);
+FOUNDATION_EXPORT void PVGlassBubbleReuse(UIView *cell);
+/// YES when the view stands on a bubble that is glass.
+FOUNDATION_EXPORT BOOL PVGlassBubbleBehind(UIView *view);
 /// After a chat cell lays out: puts glass behind its bubble, or takes it away.
 FOUNDATION_EXPORT void PVGlassBubbleCell(UIView *cell);
 /// After a bubble lays out: the same, for the cell that owns it.

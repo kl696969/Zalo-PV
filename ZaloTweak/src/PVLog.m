@@ -10,6 +10,7 @@
 #import "PVLog.h"
 #include <fcntl.h>
 #include <unistd.h>
+#include <time.h>
 
 NSURL *PVLogFile(void) {
     NSURL *docs = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
@@ -20,6 +21,14 @@ NSURL *PVLogFile(void) {
 
 static NSURL *PVOldLogFile(void) { return [PVLogFile().URLByDeletingLastPathComponent URLByAppendingPathComponent:@"pvzalo-cu.log"]; }
 
+NSString *PVLogStamp(NSDate *date) {
+    time_t seconds = (time_t)date.timeIntervalSince1970;
+    struct tm t;
+    gmtime_r(&seconds, &t);
+    return [NSString stringWithFormat:@"%04d-%02d-%02d %02d:%02d:%02d +0000",
+            t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec];
+}
+
 void PVLog(NSString *fmt, ...) {
     va_list ap; va_start(ap, fmt);
     NSString *line = [[NSString alloc] initWithFormat:fmt arguments:ap];
@@ -27,7 +36,9 @@ void PVLog(NSString *fmt, ...) {
     NSLog(@"[PVZalo] %@", line);
     static dispatch_queue_t q; static dispatch_once_t once;
     dispatch_once(&once, ^{ q = dispatch_queue_create("pv.log", DISPATCH_QUEUE_SERIAL); });
-    NSString *stamped = [NSString stringWithFormat:@"%@ %@\n", [NSDate date], line];
+    // A date written as is follows the phone's own clock setting: "3:44:49 CH" on a phone
+    // set to twelve hours. The export did not know that shape and left every line out.
+    NSString *stamped = [NSString stringWithFormat:@"%@ %@\n", PVLogStamp(NSDate.date), line];
     dispatch_async(q, ^{
         NSURL *log = PVLogFile();
         NSDictionary *attrs = [NSFileManager.defaultManager attributesOfItemAtPath:log.path error:nil];
@@ -53,6 +64,11 @@ static void readInto(NSURL *file, NSMutableString *out) {
         if (line.length) { [out appendString:line]; [out appendString:@"\n"]; }
         p = stop + 1;
     }
+}
+NSString *PVLogRead(NSURL *file) {
+    NSMutableString *out = [NSMutableString string];
+    if (file) readInto(file, out);
+    return out;
 }
 NSString *PVLogText(void) {
     NSMutableString *out = [NSMutableString string];

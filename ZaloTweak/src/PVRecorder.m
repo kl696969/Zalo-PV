@@ -299,6 +299,7 @@ static double PVSeconds(uint64_t machDelta) {
 
 static NSString *PVRecordingName(NSString *name, NSDate *date) {
     NSDateFormatter *f = [NSDateFormatter new];
+    f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
     f.dateFormat = @"yyyy-MM-dd HH.mm.ss";
     NSString *safe = [[name componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"/\\:?*\"<>|"]] componentsJoinedByString:@"_"];
     return [NSString stringWithFormat:@"%@ %@", safe.length ? safe : @"Cuoc goi", [f stringFromDate:date ?: [NSDate date]]];

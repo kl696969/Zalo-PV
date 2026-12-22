@@ -18,5 +18,15 @@ FOUNDATION_EXPORT void PVCallComing(void);
 FOUNDATION_EXPORT void PVCallListed(void);
 /// YES while a call rings or goes on, and in the seconds before iOS lists it.
 FOUNDATION_EXPORT BOOL PVCallNear(void);
+/// Asked on the main thread before it waits for Zalo's call queue. NO when the queue has not
+/// answered for more than a second (or did not answer the last time): then do not wait.
+FOUNDATION_EXPORT BOOL PVCallQueueAnswers(dispatch_queue_t queue);
+/// YES around a call, when the small questions Zalo asks its queue need the same care.
+FOUNDATION_EXPORT BOOL PVCallQueueInDoubt(void);
+/// The user or iOS is ending the call now.
+FOUNDATION_EXPORT void PVCallEnding(void);
+/// What happens to a call's sound and picture from outside, one log line each: words and
+/// numbers in a fixed shape, no names. Nothing is written when no call is near.
+FOUNDATION_EXPORT void PVCallNote(NSString *what, long code);
 /// One line in the log for a step of a call: no name, no number.
 FOUNDATION_EXPORT void PVCallStep(NSString *step);

@@ -41,11 +41,20 @@ jobs:
           lipo ZaloPV.dylib -verify_arch arm64
           otool -L ZaloPV.dylib
           shasum -a 256 ZaloPV.dylib > component.sha256
+      - name: Build extension component
+        run: |
+          make -C ZaloCompat -j3 THEOS="$PWD/build/theos" FINALPACKAGE=1 TARGET_CODESIGN=/usr/bin/codesign TARGET_CODESIGN_FLAGS="--force --sign - --timestamp=none"
+          cp ZaloCompat/.theos/obj/ZaloPVCompat.dylib build/
+          cd build
+          codesign --verify --strict ZaloPVCompat.dylib
+          lipo ZaloPVCompat.dylib -verify_arch arm64
+          shasum -a 256 ZaloPVCompat.dylib >> component.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: composer-arm64
           path: |
             build/ZaloPV.dylib
+            build/ZaloPVCompat.dylib
             build/component.sha256
           retention-days: 7
           if-no-files-found: error

@@ -28,6 +28,7 @@ extern NSString *const PVRecallDidChange;
 - (void)noteIncoming:(id)chatEntity;                       // a message arrived
 - (void)noteSeen:(id)chatEntity;                           // a message was loaded for the chat list or a chat
 /// A text the notification extension read while the app was closed.
+- (void)notePushedMedia:(NSDictionary *)media text:(NSString *)text from:(NSString *)name globalId:(long long)gid at:(double)ts;
 - (void)notePushedText:(NSString *)text from:(NSString *)name globalId:(long long)gid at:(double)ts;
 - (void)noteRecallOfEntity:(id)chatEntity original:(NSString *)text;   // an entity is being turned into a recall
 - (void)noteRecallOfGlobalId:(long long)gid byEntity:(id)undoEntity;   // a recall packet names its target

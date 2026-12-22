@@ -21,6 +21,9 @@ static inline BOOL PVIsPromoTitle(NSString *title) {
 // so a real short message ("Bạn có rảnh không?") is never taken for one.
 static inline BOOL PVIsGenericNotice(NSString *body) {
 	NSString *t = [body stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+	// Zalo ends some of its texts with an invisible character.
+	t = [[t componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"\u200b\u200c\u200d\u2060\ufeff"]] componentsJoinedByString:@""];
+	t = [t stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
 	if (!t.length) return YES;
 	if (t.length > 60) return NO;
 	return [t.precomposedStringWithCanonicalMapping rangeOfString:

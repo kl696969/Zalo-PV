@@ -16,6 +16,7 @@
 #import "PVComposer.h"
 #import <UIKit/UIKit.h>
 #import <CallKit/CallKit.h>
+#import "PVCrash.h"
 #import <UserNotifications/UserNotifications.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
@@ -159,6 +160,7 @@ static BOOL PVHiddenCall(long long thread, BOOL group, BOOL pushed) {
         return;
     }
     PVCallComing();
+    [PVAutoReply.shared tellNetworkTheTruth:@"call coming"];
     PVCallStep(@"coming");
     [PVRecorder.shared noteCall:uuid name:PVNameFromUpdate(update)];
     %orig;
@@ -199,11 +201,15 @@ static BOOL PVHiddenCall(long long thread, BOOL group, BOOL pushed) {
 %hook AVAudioSession
 - (BOOL)setActive:(BOOL)active withOptions:(AVAudioSessionSetActiveOptions)options error:(NSError **)outError {
     if (!active && PVAutoReply.shared.holdsAudio) return YES;
-    return %orig;
+    BOOL ok = %orig;
+    PVCallNote(active ? @"session switched on" : @"session switched off", ok);
+    return ok;
 }
 - (BOOL)setActive:(BOOL)active error:(NSError **)outError {
     if (!active && PVAutoReply.shared.holdsAudio) return YES;
-    return %orig;
+    BOOL ok = %orig;
+    PVCallNote(active ? @"session switched on" : @"session switched off", ok);
+    return ok;
 }
 %end
 
@@ -431,6 +437,8 @@ static NSString *const kPVParserEntity = @"pv.parserEntity";
 
 // Hỏi lại trước khi gọi.
 @interface ZrtpVoipService : NSObject
+@property (nonatomic, readonly) dispatch_queue_t voipServiceQueue;
+@property (nonatomic, readonly) void *moduleQueueTag;
 - (void)makeCallToUserId:(long long)uid withCallType:(long long)type fromSource:(long long)src withParams:(id)params;
 - (void)makeCallGroupToGroupID:(long long)gid partners:(id)partners withCallType:(long long)type groupName:(id)name groupAvatar:(id)avatar useCallKit:(BOOL)ck fromSource:(long long)src withParams:(id)params;
 @end
@@ -996,7 +1004,56 @@ static BOOL gMenuOpening;
 - (void)layoutSubviews { %orig; PVXGlassTail((UIView *)self); }
 %end
 %hook PostActionButton
-- (void)layoutSubviews { %orig; PVXGlassAction((UIView *)self); }
+- (void)layoutSubviews { %orig; PVXGlassPostAction((UIView *)self); }
+- (void)setBackgroundColor:(UIColor *)color { %orig(PVXPostActionPaint((UIView *)self, color)); }
+%end
+%hook ChatBadgeView
+- (void)layoutSubviews { %orig; PVXGlassNew((UIView *)self); }
+%end
+%hook FloatingActionView
+- (void)layoutSubviews { %orig; PVXGlassFloat((UIView *)self); }
+%end
+%hook MediaPickerView
+- (void)layoutSubviews {
+    %orig;
+    UIView *picker = (UIView *)self;
+    PVXPickerCover(picker);
+    __weak UIView *weak = picker;   // it is pulled up with an animation
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.35*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ if (weak) PVXPickerCover(weak); });
+}
+%end
+
+%hook IncommingFriendRequestCell
+- (void)layoutSubviews { %orig; PVXGlassAsk((UIView *)self, NO); }
+- (void)updateBackGroundCellWithEntity:(id)entity { %orig; PVXGlassAsk((UIView *)self, YES); }
+%end
+%hook NewFriendRequestTableViewCell
+- (void)layoutSubviews { %orig; PVXGlassAsk((UIView *)self, NO); }
+- (void)updateBackGroundCellWithEntity:(id)entity { %orig; PVXGlassAsk((UIView *)self, YES); }
+%end
+%hook NewSuggestionFriendRequestCell
+- (void)layoutSubviews { %orig; PVXGlassAsk((UIView *)self, NO); }
+- (void)updateBackGroundCellWithEntity:(id)entity { %orig; PVXGlassAsk((UIView *)self, YES); }
+%end
+%hook ContactMenuBar
+- (void)layoutSubviews { %orig; PVXGlassMenuBar((UIView *)self); }
+%end
+%hook _TtC9ProfileUI17ProfileAvatarView
+- (void)layoutSubviews { %orig; PVXProfileFace((UIView *)self); }
+%end
+%hook _TtC12ProfileMusic19ProfileMusicBadgeV2
+- (void)layoutSubviews { %orig; PVXGlassSong((UIView *)self); }
+%end
+
+// The pages that ask whom to send something to.
+%hook BMFullShareSearchView
+- (void)layoutSubviews { %orig; PVXGlassShareSearch((UIView *)self); }
+%end
+%hook BMAbstractContentContainer
+- (void)layoutSubviews { %orig; PVXGlassShareBar((UIView *)self); }
+%end
+%hook NameCardSharingContentContainer
+- (void)relayoutSubviews { %orig; PVXGlassShareBar((UIView *)self); }
 %end
 %hook FeedTypeView
 - (void)layoutSubviews { %orig; PVXCoverBar((UIView *)self); }
@@ -1494,15 +1551,17 @@ static id PVEmptyLike(id r) {
 + (id)getStoryAdsMemory { id r = %orig; return PVMedia.shared.blockAds ? PVEmptyLike(r) : r; }
 %end
 
-// Gửi ảnh/video nguyên độ phân giải. Zalo's picker quality: 0 = thường
+// Gửi ảnh/video ở chất lượng cao nhất tài khoản được dùng. Zalo's picker quality: 0 = thường
 // (nén), 1 = HD, 2 = gốc (see +[ZAPhotoExporter isHighQualityMainResourceForQuality:encodeType:]).
+// "Gốc" belongs to a paid zCloud plan and the server decides: asked for without one, the
+// photo came out worse than HD. Zalo's own answer (canSendOriginal) is followed.
 #define PV_ORIG (PVMedia.shared.sendOriginal)
-static const long long kPVQualityOriginal = 2;
-
-%hook ZCFPickerConfig
-+ (BOOL)enableOriginalPicker { return PV_ORIG ? YES : %orig; }
-+ (BOOL)canUploadOriginalQuality { return PV_ORIG ? YES : %orig; }
-%end
+static long long PVBestQuality(void) {
+    Class c = NSClassFromString(@"ZCFPickerConfig");
+    SEL may = NSSelectorFromString(@"canSendOriginal");
+    return [c respondsToSelector:may] && ((BOOL (*)(id, SEL))objc_msgSend)(c, may) ? 2 : 1;
+}
+#define kPVQualityOriginal PVBestQuality()
 
 %hook UXMediaPickerUnities
 + (long long)getSavedPickerQuality { return PV_ORIG ? kPVQualityOriginal : %orig; }
@@ -1654,7 +1713,32 @@ static void PVCloseWeb(UIViewController *vc, int tries) {
 - (void)layoutSubviews { %orig; if (PVInkOn()) PVInkSwitch([self zdsTrackLayer]); }
 %end
 
+%hook GreyStrangerActionView
+- (void)layoutSubviews { %orig; PVXGlassStranger((UIView *)self); }
+%end
+%hook RolledMediaView
+- (void)layoutSubviews { %orig; PVXGlassRolled((UIView *)self); }
+%end
+%hook _TtC14ZAChatBubbleUI13AccessoryView
+- (void)layoutSubviews { %orig; PVXGlassAccessory((UIView *)self); }
+%end
+%hook ChatFooterActionView
+- (void)layoutViews { %orig; PVXGlassFooter((UIView *)self); }
+%end
+%hook InputFunctionCell
+- (void)layoutSubviews { %orig; PVXGlassFunction((UIView *)self); }
+%end
+%hook ReactionAnimatingView
+- (void)showWithCount:(long long)count exploseBlock:(id)burst completion:(id)done { %orig; PVXGlassCount((UIView *)self, YES); }
+- (void)hideWithCompletion:(id)done { PVXGlassCount((UIView *)self, NO); %orig; }
+%end
+
 %hook ALChatTableItemCell
+- (void)applyMenuButtonImageConfigNormal:(id)normal highlighted:(id)pressed selected:(id)chosen {
+    PVGlassBubblePlan(normal);
+    %orig;
+    PVGlassBubblePlan(nil);
+}
 - (void)displayTalkTableItem:(id)item shouldRetryDownload:(BOOL)retry {
     %orig;
     [PVAntiRecall.shared noteCell:(UIView *)self item:item];
@@ -1677,6 +1761,7 @@ static void PVCloseWeb(UIViewController *vc, int tries) {
 - (void)prepareForReuse {
     [PVAntiRecall.shared restoreCell:(UIView *)self];
     %orig;
+    PVGlassBubbleReuse((UIView *)self);
 }
 %end
 
@@ -1707,10 +1792,28 @@ static void PVCloseWeb(UIViewController *vc, int tries) {
     if ([path isKindOfClass:NSString.class]) PVXVoiceRefused(path, info);
 }
 %end
+static _Atomic double gStickerAt = -1000;
+%hook BaseChatTVC
+- (void)stickerPanelView:(id)panel didSelectItemESEntity:(id)item sourceLog:(id)log {
+    gStickerAt = CACurrentMediaTime();
+    PVLog(@"sticker: tapped");
+    %orig;
+}
+- (void)stickerPanelView:(id)panel didSelectRecentEntity:(id)item sourceLog:(id)log {
+    gStickerAt = CACurrentMediaTime();
+    PVLog(@"sticker: tapped");
+    %orig;
+}
+%end
 %hook ZAChatSendingManager
 - (void)__updateSendingStatusWithChat:(id)chat destList:(id)list success:(BOOL)success error:(id)error {
     %orig;
     PVXVoiceAnswered(chat, success, error);
+    // Stickers that do not go out: the kind of message and Zalo's error number, nothing else.
+    SEL kind = NSSelectorFromString(@"mediatype");
+    long long type = [chat respondsToSelector:kind] ? ((long long (*)(id, SEL))objc_msgSend)(chat, kind) : -1;
+    if (!success || gStickerAt > CACurrentMediaTime() - 20)
+        PVLog(@"send: type=%lld ok=%d code=%ld", type, success, [error isKindOfClass:NSError.class] ? (long)[(NSError *)error code] : 0L);
 }
 %end
 
@@ -1724,7 +1827,7 @@ static void PVCloseWeb(UIViewController *vc, int tries) {
     %orig(PVGlassBubbleImage((UIButton *)self, image, state), state);
 }
 - (void)az_setBackgroundImage:(UIImage *)image forState:(UIControlState)state {
-    %orig(PVGlassBubbleImage((UIButton *)self, image, state), state);
+    %orig(PVGlassBubblePair((UIButton *)self, image, state), state);
 }
 %end
 
@@ -1739,12 +1842,49 @@ static void PVCloseWeb(UIViewController *vc, int tries) {
 }
 - (void)provider:(id)provider performEndCallAction:(id)action {
     CFTimeInterval began = CACurrentMediaTime();
+    PVCallEnding();
     PVCallStep(@"end");
     %orig;
     PVCallStep([NSString stringWithFormat:@"ended in %d ms", (int)MIN(999999, (CACurrentMediaTime() - began) * 1000)]);
 }
 - (void)provider:(id)provider didActivateAudioSession:(id)session { PVCallStep(@"audio on"); %orig; }
 - (void)provider:(id)provider didDeactivateAudioSession:(id)session { PVCallStep(@"audio off"); %orig; }
+%end
+
+// Zalo can do these steps without waiting (its own zrtcAsync switch, set by its server). It
+// is turned on for the one step that finds the call queue held up; all others stay as they
+// are. A step already running on the queue is left alone.
+static BOOL gCallNoWait;                         // main thread only
+static BOOL PVCallMustNotWait(ZrtpVoipService *service, BOOL always) {
+    if (!NSThread.isMainThread || (!always && !PVCallQueueInDoubt())) return NO;
+    if (![service respondsToSelector:@selector(moduleQueueTag)] || ![service respondsToSelector:@selector(voipServiceQueue)]) return NO;
+    void *tag = service.moduleQueueTag;
+    if (!tag || dispatch_get_specific(tag)) return NO;
+    return !PVCallQueueAnswers(service.voipServiceQueue);
+}
+%hook ZrtpVoipService
+// "Loa của bạn bị lỗi" starts here, with Zalo's own number for it.
+- (void)voipStreamOnAudioDeviceError:(id)stream withCode:(long long)code {
+    PVCallNote(@"speaker or mic fault", (long)code);
+    %orig;
+}
+- (void)runSyncInModuleQueue:(id)block {
+    if (!PVCallMustNotWait(self, YES)) { %orig; return; }
+    BOOL before = gCallNoWait;
+    gCallNoWait = YES;
+    %orig;
+    gCallNoWait = before;
+}
+- (void)getSyncInModuleQueue:(id)block {
+    if (!PVCallMustNotWait(self, NO)) { %orig; return; }
+    BOOL before = gCallNoWait;
+    gCallNoWait = YES;
+    %orig;
+    gCallNoWait = before;
+}
+%end
+%hook ZCallFeatureConfiguration
+- (BOOL)zrtcAsync { return (NSThread.isMainThread && gCallNoWait) ? YES : %orig; }
 %end
 
 %hook CXCallController
@@ -1887,6 +2027,7 @@ static int PVIgnoringTouches(void) { return UIApplication.sharedApplication.isIg
     PVXStart();
     PVStyleStart();
     PVUStart();
+    PVCrashStart();
     PVFontLoad();
     PVLog(@"ZaloPV %@ loaded", PVVersion()); PVLog(@"ZaloPV loaded in %@ %@", NSBundle.mainBundle.bundleIdentifier, [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]);
     [PVRecorder.shared start];

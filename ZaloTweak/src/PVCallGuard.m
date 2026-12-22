@@ -4,6 +4,7 @@
 #import "PVLog.h"
 #import <QuartzCore/QuartzCore.h>
 #import <UIKit/UIKit.h>
+#import <AVFoundation/AVFoundation.h>
 #import <objc/message.h>
 #include <stdatomic.h>
 #include <dlfcn.h>
@@ -107,6 +108,91 @@ void PVCallStep(NSString *step) {
           NSThread.isMainThread ? (long)UIApplication.sharedApplication.applicationState : 0L);
 }
 
+#pragma mark - Leaving the app during a call
+
+// On one phone the other side heard nothing and Zalo reported the speaker as faulty once
+// another app was opened, and iOS still showed a call after it had ended. The log did not
+// say who stopped the sound. These lines do: iOS (interruption, route, sleep), the camera,
+// or Zalo's own audio unit. They only look on; nothing about the call is changed.
+static _Atomic double gLiveAt;                   // when a call was last seen going on
+static void noteState(NSString *what, long code) {
+    AVAudioSession *s = AVAudioSession.sharedInstance;
+    AVAudioSessionPortDescription *out = s.currentRoute.outputs.firstObject;
+    int calls = 0;
+    for (CXCall *c in gCalls.calls) if (!c.hasEnded) calls++;
+    PVLog(@"call: note %@ code=%ld calls=%d cat=%@ mode=%@ opts=%lu out=%@ other=%d", what, code, calls,
+          [s.category stringByReplacingOccurrencesOfString:@"AVAudioSessionCategory" withString:@""] ?: @"-",
+          [s.mode stringByReplacingOccurrencesOfString:@"AVAudioSessionMode" withString:@""] ?: @"-",
+          (unsigned long)s.categoryOptions, out.portType ?: @"-", s.isOtherAudioPlaying);
+}
+void PVCallNote(NSString *what, long code) {
+    double now = CACurrentMediaTime();
+    if (liveCall()) atomic_store(&gLiveAt, now);
+    if (now - atomic_load(&gLiveAt) > 60) return;
+    // Asking for the route can take a while: not on the thread that brought the news.
+    dispatch_async(PVAudioQueue(), ^{ noteState(what, code); });
+}
+// After such a call the next one could not be answered and came in as missed. If Zalo's call
+// queue is still held up by the one that is over, write down where it stands.
+static dispatch_queue_t callQueue(void);
+static mach_port_t gMain;
+static _Atomic bool gWatching;
+static void lookAfterwards(void) {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        dispatch_queue_t q = callQueue();
+        if (!q) return;
+        dispatch_semaphore_t here = dispatch_semaphore_create(0);
+        dispatch_async(q, ^{ dispatch_semaphore_signal(here); });
+        BOOL answers = dispatch_semaphore_wait(here, dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC)) == 0;
+        noteState(answers ? @"call queue free afterwards" : @"call queue held up afterwards", 0);
+        if (answers || liveCall() || atomic_exchange(&gWatching, true)) return;   // one writer at a time
+        writeTraces(gMain);
+        atomic_store(&gWatching, false);
+    });
+}
+// iOS freezes an app whose sound has stopped. A clock that ticks every second shows it.
+static void beat(void) {
+    static dispatch_source_t clock;              // main thread only
+    static CFAbsoluteTime last;
+    if (clock) return;
+    last = CFAbsoluteTimeGetCurrent();
+    atomic_store(&gLiveAt, CACurrentMediaTime());
+    clock = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    dispatch_source_set_timer(clock, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), NSEC_PER_SEC, NSEC_PER_SEC / 5);
+    dispatch_source_set_event_handler(clock, ^{
+        CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+        if (now - last > 4) PVCallNote(@"app stood still", (long)MIN(99999, now - last));
+        last = now;
+        if (liveCall()) atomic_store(&gLiveAt, CACurrentMediaTime());
+        else if (CACurrentMediaTime() - atomic_load(&gLiveAt) > 12) {
+            noteState(@"twelve seconds after", 0);   // what is left once a call should be gone
+            lookAfterwards();
+            dispatch_source_cancel(clock); clock = nil;
+        }
+    });
+    dispatch_resume(clock);
+}
+static void listen(void) {
+    NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+    void (^on)(NSNotificationName, NSString *, NSString *) = ^(NSNotificationName name, NSString *what, NSString *key) {
+        [nc addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) {
+            id v = key ? n.userInfo[key] : nil;
+            PVCallNote(what, [v isKindOfClass:NSNumber.class] ? [v longValue] : [v isKindOfClass:NSError.class] ? (long)[(NSError *)v code] : 0);
+        }];
+    };
+    on(UIApplicationDidEnterBackgroundNotification, @"left the app", nil);
+    on(UIApplicationWillEnterForegroundNotification, @"back in the app", nil);
+    on(AVAudioSessionInterruptionNotification, @"sound interrupted", AVAudioSessionInterruptionTypeKey);   // 1 begins, 0 ends
+    on(AVAudioSessionRouteChangeNotification, @"sound goes elsewhere", AVAudioSessionRouteChangeReasonKey);
+    on(AVAudioSessionMediaServicesWereLostNotification, @"sound system lost", nil);
+    on(AVAudioSessionMediaServicesWereResetNotification, @"sound system started again", nil);
+    on(AVCaptureSessionWasInterruptedNotification, @"camera interrupted", AVCaptureSessionInterruptionReasonKey);
+    on(AVCaptureSessionInterruptionEndedNotification, @"camera goes on", nil);
+    on(AVCaptureSessionDidStartRunningNotification, @"camera on", nil);
+    on(AVCaptureSessionDidStopRunningNotification, @"camera off", nil);
+    on(AVCaptureSessionRuntimeErrorNotification, @"camera error", AVCaptureSessionErrorKey);
+}
+
 #pragma mark - Watching a call
 
 static dispatch_queue_t callQueue(void) {
@@ -116,8 +202,6 @@ static dispatch_queue_t callQueue(void) {
     id me = ((id (*)(id, SEL))objc_msgSend)(service, shared);
     return [me respondsToSelector:queue] ? ((id (*)(id, SEL))objc_msgSend)(me, queue) : nil;
 }
-static mach_port_t gMain;
-static _Atomic bool gWatching;
 static _Atomic double gMainAt, gQueueAt;         // when each last answered
 static _Atomic bool gMainAsked, gQueueAsked;     // a question is still open
 
@@ -158,6 +242,34 @@ static void watch(void) {
     }
     atomic_store(&gWatching, false);
 }
+
+#pragma mark - The main thread does not wait for ever
+
+// Zalo's main thread waits for the call queue with no limit. While it waits, iOS gets no
+// answer to "answer" or "end", so the call screen shows "connecting" and then "ending"
+// until iOS gives up on the call by itself.
+static dispatch_semaphore_t gOwed;               // main thread only: a question still unanswered
+static _Atomic double gEnding;
+
+BOOL PVCallQueueAnswers(dispatch_queue_t queue) {
+    if (!queue || !NSThread.isMainThread) return YES;
+    if (gOwed) {
+        if (dispatch_semaphore_wait(gOwed, DISPATCH_TIME_NOW) != 0) return NO;
+        gOwed = nil;
+        PVLog(@"callguard: call queue answers again");
+    }
+    dispatch_semaphore_t here = dispatch_semaphore_create(0);
+    dispatch_async(queue, ^{ dispatch_semaphore_signal(here); });
+    if (dispatch_semaphore_wait(here, dispatch_time(DISPATCH_TIME_NOW, 1200 * NSEC_PER_MSEC)) == 0) return YES;
+    gOwed = here;
+    PVLog(@"callguard: call queue held up, not waiting for it");
+    return NO;
+}
+BOOL PVCallQueueInDoubt(void) {
+    return gOwed != nil || atomic_load(&gWatching) || CACurrentMediaTime() - atomic_load(&gEnding) < 20;
+}
+void PVCallEnding(void) { atomic_store(&gEnding, CACurrentMediaTime()); }
+
 void PVCallComing(void) {
     atomic_store(&gComing, CACurrentMediaTime());
     if (atomic_exchange(&gWatching, true)) return;
@@ -166,9 +278,13 @@ void PVCallComing(void) {
     t.qualityOfService = NSQualityOfServiceUserInitiated;
     [t start];
 }
-void PVCallListed(void) { atomic_store(&gComing, -1000.0); }
+void PVCallListed(void) {
+    atomic_store(&gComing, -1000.0);
+    if (NSThread.isMainThread && liveCall()) beat();
+}
 void PVCallGuardStart(CXCallObserver *calls) {
     gCalls = calls;
-    atomic_store(&gComing, -1000.0);
+    atomic_store(&gComing, -1000.0); atomic_store(&gEnding, -1000.0); atomic_store(&gLiveAt, -1000.0);
+    listen();
     gMain = pthread_mach_thread_np(pthread_self());   // called on the main thread, at launch
 }

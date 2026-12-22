@@ -13,7 +13,7 @@ extern NSString *const PVReplyKeyEnabled;   // BOOL, default NO
 extern NSString *const PVReplyKeyAway;      // default away text
 extern NSString *const PVReplyKeyRules;     // [{keywords, text}]
 extern NSString *const PVReplyKeyCooldown;
-extern NSString *const PVNotifyKeyBackground; // BOOL, local banners for new messages while Zalo runs in the background (default YES)
+extern NSString *const PVNotifyKeyBackground; // BOOL, local banners for new messages while Zalo runs in the background (default NO: a push now carries the words, so nothing has to stay awake for them)
 extern NSString *const PVReplyKeyAlways;   // BOOL, reply even while Zalo is open (default NO)  // minutes between replies to one person (default 120)
 
 /// Replies to new 1-1 messages while Zalo runs in the background.
@@ -22,6 +22,8 @@ extern NSString *const PVReplyKeyAlways;   // BOOL, reply even while Zalo is ope
 - (void)start;
 /// YES while auto-reply needs Zalo's connection kept open in the background.
 @property (nonatomic, readonly) BOOL keepsSocket;
+/// Lets Zalo report the background it was kept from reporting. Any thread.
+- (void)tellNetworkTheTruth:(NSString *)why;
 /// YES while the silent sound keeps Zalo awake in the background.
 @property (atomic, readonly) BOOL holdsAudio;
 /// Forget who was answered lately, so switching on (or testing) starts fresh.

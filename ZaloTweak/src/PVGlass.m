@@ -209,6 +209,68 @@ static BOOL PVInMessageCell(UIView *v) {
 static PVGlassLook *PVAttachGlass(UIButton *b, UIView *cell);
 static UIView *PVBubbleCellOf(UIButton *bubble);
 
+// Zalo's picture leaves a strip free at the side of the sender (it once held the tail).
+// The glass filled the whole button and stood out past everything inside the bubble.
+static char kBubbleMarginKey;
+static UIEdgeInsets plannedMargin;
+static BOOL ownPair;
+id PVGlassBubblePair(UIButton *bubble, id pair, UIControlState state) {
+    ownPair = YES;
+    id out = PVGlassBubbleImage(bubble, pair, state);
+    ownPair = NO;
+    return out;
+}
+void PVGlassBubblePlan(id config) {
+    plannedMargin = UIEdgeInsetsZero;
+    if (![config respondsToSelector:@selector(edgeInsets)]) return;
+    NSMethodSignature *form = [config methodSignatureForSelector:@selector(edgeInsets)];
+    if (strcmp(form.methodReturnType, @encode(UIEdgeInsets))) return;
+    UIEdgeInsets m = ((UIEdgeInsets (*)(id, SEL))objc_msgSend)(config, @selector(edgeInsets));
+    if (MIN(MIN(m.top, m.bottom), MIN(m.left, m.right)) >= 0 && MAX(MAX(m.top, m.bottom), MAX(m.left, m.right)) <= 16) plannedMargin = m;
+}
+static CGRect PVBubbleBody(UIButton *b) {
+    UIEdgeInsets m = [objc_getAssociatedObject(b, &kBubbleMarginKey) UIEdgeInsetsValue];
+    CGRect body = UIEdgeInsetsInsetRect(b.bounds, m);
+    return body.size.width < 24 || body.size.height < 16 ? b.bounds : body;
+}
+// Stickers and bare photos have no bubble: Zalo gives their button no picture, and glass
+// there was a slab around a cut-out figure. One that answers a message, or has words
+// under it, does get a picture.
+static BOOL PVMayBeBare(UIView *cell) {
+    static NSArray<Class> *bare; static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSMutableArray *found = [NSMutableArray array];
+        for (NSString *name in @[ @"ALStickerTableItemCell", @"ALGroupStickerTableItemCell", @"ALMultimediaTableItemCell" ]) {
+            Class c = NSClassFromString(name);
+            if (c) [found addObject:c];
+        }
+        bare = found;
+    });
+    for (Class c in bare) if ([cell isKindOfClass:c]) return YES;
+    return NO;
+}
+static BOOL PVHasBubble(UIButton *b) {
+    NSDictionary *saved = objc_getAssociatedObject(b, &kBubbleSavedKey);
+    return saved[@(UIControlStateNormal)] || [b backgroundImageForState:UIControlStateNormal];
+}
+// Zalo takes the picture off with each reuse and gives it again if the next one has a bubble.
+void PVGlassBubbleReuse(UIView *cell) {
+    if (!PVMayBeBare(cell) || ![cell respondsToSelector:@selector(menuButton)]) return;
+    UIView *b = ((id (*)(id, SEL))objc_msgSend)(cell, @selector(menuButton));
+    if (b) objc_setAssociatedObject(b, &kBubbleSavedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+BOOL PVGlassBubbleBehind(UIView *v) {
+    for (int i = 0; v && i < 6; i++, v = v.superview) {
+        UIView *g = objc_getAssociatedObject(v, &kBubbleBackKey);
+        if (g.superview == v) return YES;
+        if (PVIsBubbleCell(v)) {
+            UIView *b = [v respondsToSelector:@selector(menuButton)] ? ((id (*)(id, SEL))objc_msgSend)(v, @selector(menuButton)) : nil;
+            g = b ? objc_getAssociatedObject(b, &kBubbleBackKey) : nil;
+            return g && g.superview == b;
+        }
+    }
+    return NO;
+}
 /// Zalo hands every bubble background to the button here. For a message bubble
 /// the glass goes in at that very moment and Zalo's picture is kept aside, so it
 /// is never drawn: nothing to paint over or strip afterwards.
@@ -216,13 +278,19 @@ UIImage *PVGlassBubbleImage(UIButton *bubble, UIImage *image, UIControlState sta
     if (!PVGlassBubblesOn() || PVXPlainLook(bubble,YES)) return image;
     UIView *cell = PVBubbleCellOf(bubble);
     if (!cell || (!image && !objc_getAssociatedObject(bubble, &kBubbleBackKey))) return image;
+    if (state != UIControlStateNormal && PVMayBeBare(cell) && !PVHasBubble(bubble)) return image;   // nothing to stand behind
+    if (state == UIControlStateNormal && image)
+        objc_setAssociatedObject(bubble, &kBubbleMarginKey, [NSValue valueWithUIEdgeInsets:plannedMargin], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     PVAttachGlass(bubble, cell);
     NSMutableDictionary *saved = objc_getAssociatedObject(bubble, &kBubbleSavedKey);
     if (!saved) {
         saved = [NSMutableDictionary dictionary];
         objc_setAssociatedObject(bubble, &kBubbleSavedKey, saved, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    if (image) saved[@(state)] = image; else [saved removeObjectForKey:@(state)];
+    // Zalo's light-and-dark pair ends in a plain "no picture" here, our own answer to it
+    // coming back. Only Zalo taking the pair away counts.
+    if (image) saved[@(state)] = image;
+    else if (ownPair || !saved[@(state)] || [saved[@(state)] isKindOfClass:UIImage.class]) [saved removeObjectForKey:@(state)];
     return nil;
 }
 
@@ -291,11 +359,12 @@ static PVGlassLook *PVAttachGlass(UIButton *b, UIView *cell) {
     }
     g.kind = out ? PVGlassOutgoing : PVGlassIncoming;
     // The size can still be zero here; the glass grows with the button and is rounded on layout.
-    CGSize s = b.bounds.size;
+    CGRect body = PVBubbleBody(b);
+    CGSize s = body.size;
     [UIView performWithoutAnimation:^{
         if (g.superview != b) PVInsertAtBack(b, g);
         else if (b.subviews.firstObject != g) [b sendSubviewToBack:g];
-        g.frame = b.bounds;
+        g.frame = body;
         [g setRadius:MIN(18.0, s.height / 2)];
     }];
     return g;
@@ -333,6 +402,42 @@ static void PVGlassCard(UIView *cell) {
     }
 }
 
+// A contact card: a solid blue sheet over the glass and two black halves under it, each
+// too narrow to be taken for a panel. A cover photo the person chose stays.
+static void PVGlassNameCard(UIView *cell, UIButton *b, BOOL on) {
+    static char hiddenKey;
+    Class card = NSClassFromString(@"ALRecommendProfileCell");
+    if (!card || ![cell isKindOfClass:card]) return;
+    id (^part)(Class, const char *) = ^id(Class c, const char *name) {
+        Ivar ivar = class_getInstanceVariable(c, name);
+        const char *type = ivar ? ivar_getTypeEncoding(ivar) : NULL;
+        return type && type[0] == '@' ? object_getIvar(cell, ivar) : nil;
+    };
+    UIView *sheet = part(card, "_cardBackgroundView");
+    if (![sheet isKindOfClass:UIView.class]) sheet = nil;
+    CALayer *dim = part(card, "_dimBackgroundLayer");   // only over a photo
+    BOOL photo = [dim isKindOfClass:CALayer.class] && dim.superlayer;
+    BOOL ours = sheet && objc_getAssociatedObject(sheet, &hiddenKey);
+    if (sheet && on && !photo) {
+        sheet.alpha = 0;
+        objc_setAssociatedObject(sheet, &hiddenKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    } else if (ours) {
+        sheet.alpha = 1;
+        objc_setAssociatedObject(sheet, &hiddenKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (!on) return;
+    for (Class c = cell.class; c && c != UIView.class; c = class_getSuperclass(c))   // some have a pair at two levels
+        for (NSString *name in @[ @"_buttonInFooter", @"_rightButtonInFooter" ]) {
+            UIButton *half = part(c, name.UTF8String);
+            if (![half isKindOfClass:UIButton.class] || half.hidden) continue;
+            CGFloat r = 0, g = 0, bl = 0, a = 0;
+            if ([[half.backgroundColor resolvedColorWithTraitCollection:half.traitCollection] getRed:&r green:&g blue:&bl alpha:&a] &&
+                a > .05 && MAX(r, MAX(g, bl)) - MIN(r, MIN(g, bl)) < .14) { half.backgroundColor = UIColor.clearColor; half.opaque = NO; }
+            half.layer.backgroundColor = nil;
+            if (half.currentBackgroundImage) [half setBackgroundImage:nil forState:UIControlStateNormal];
+        }
+}
+
 void PVGlassBubbleCell(UIView *cell) {
     if (![cell respondsToSelector:@selector(menuButton)]) return;
     UIButton *b = ((id (*)(id, SEL))objc_msgSend)(cell, @selector(menuButton));
@@ -347,13 +452,18 @@ void PVGlassBubbleCell(UIView *cell) {
         want = NO;
         PVGlassCard(cell);
     }
+    if (want && PVMayBeBare(cell) && !PVHasBubble(b)) want = NO;
     if (!want) {
+        PVGlassNameCard(cell, b, NO);
         if (g) { [g removeFromSuperview]; objc_setAssociatedObject(b, &kBubbleBackKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
         PVRestoreFills(b);
         NSDictionary *saved = [objc_getAssociatedObject(b, &kBubbleSavedKey) copy];
         if (saved.count) {
             objc_setAssociatedObject(b, &kBubbleSavedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            for (NSNumber *st in saved) [b setBackgroundImage:saved[st] forState:st.unsignedIntegerValue];
+            SEL own = NSSelectorFromString(@"az_setBackgroundImage:forState:");   // Zalo's light-and-dark pairs are no UIImage
+            for (NSNumber *st in saved)
+                if ([saved[st] isKindOfClass:UIImage.class]) [b setBackgroundImage:saved[st] forState:st.unsignedIntegerValue];
+                else if ([b respondsToSelector:own]) ((void (*)(id, SEL, id, NSUInteger))objc_msgSend)(b, own, saved[st], st.unsignedIntegerValue);
         }
         return;
     }
@@ -376,6 +486,7 @@ void PVGlassBubbleCell(UIView *cell) {
     // The cell, not just the bubble: a card's panel can be the bubble's sibling.
     if (!b.hidden && b.alpha > .05 && b.bounds.size.height >= 24)
         PVClearFills(cell, b, cleared, template ? 10 : 4);   // template cards nest deeply
+    PVGlassNameCard(cell, b, YES);
     if (b.currentBackgroundImage) {
         static dispatch_once_t left;
         dispatch_once(&left, ^{ PVLog(@"ui: bubble image left state=%lu", (unsigned long)b.state); });
@@ -521,6 +632,21 @@ static BOOL PVHasGlassInside(UIView *v, int depth) {
 static BOOL PVGlassyName(UIView *v) {
     NSString *n = NSStringFromClass(v.class);
     return [v isKindOfClass:UIVisualEffectView.class] || [n containsString:@"Glass"] || [n containsString:@"Platter"];
+}
+
+// The two-way switch may sit in a button of its own, or beside one, instead of being one.
+static UIView *PVFindSwitch(UIView *v, int depth) {
+    if (v.hidden) return nil;
+    NSString *name = NSStringFromClass(v.class);
+    if ([name containsString:@"SimpleSwitch"] || [name containsString:@"SegmentedControl"]) return v;
+    if (depth > 0) for (UIView *s in v.subviews) { UIView *found = PVFindSwitch(s, depth - 1); if (found) return found; }
+    return nil;
+}
+static BOOL PVOverSwitch(UIView *c) {
+    UIView *top = c;
+    for (int i = 0; i < 3 && top.superview && top.superview.bounds.size.height <= 90; i++) top = top.superview;
+    UIView *two = PVFindSwitch(top, 6);
+    return two && CGRectIntersectsRect(CGRectInset([two convertRect:two.bounds toView:nil], 4, 4), CGRectInset([c convertRect:c.bounds toView:nil], 4, 4));
 }
 
 // The magnifier at the start of a search prompt ("Tìm kiếm", "Tra hóa đơn"): its
@@ -802,6 +928,7 @@ void PVGlassHeader(UIViewController *vc) {
 
     // A two-way switch ("Aa" and the brush) is a pill of its own, in its own colour.
     [found filterUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(UIView *c, NSDictionary *b) {
+        if (PVOverSwitch(c)) { PVViewerDisc(c, NO); return NO; }
         for (int i = 0; c && i < 4; i++, c = c.superview) {
             NSString *name = NSStringFromClass(c.class);
             if ([name containsString:@"SimpleSwitch"] || [name containsString:@"SegmentedControl"]) return NO;

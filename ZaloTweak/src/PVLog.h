@@ -13,3 +13,7 @@ FOUNDATION_EXPORT void PVLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1, 2);
 FOUNDATION_EXPORT NSURL *PVLogFile(void);
 /// Everything logged that can still be read, oldest first.
 FOUNDATION_EXPORT NSString *PVLogText(void);
+/// Any log file, line by line; damaged lines are left out.
+FOUNDATION_EXPORT NSString *PVLogRead(NSURL *file);
+/// "2026-12-22 08:44:49 +0000", whatever clock the phone shows.
+FOUNDATION_EXPORT NSString *PVLogStamp(NSDate *date);

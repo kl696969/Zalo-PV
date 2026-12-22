@@ -24,6 +24,8 @@
 
 #import "Header.h"
 #import "PVPromo.h"
+#import "PVFileKind.h"
+#import "PVPushMedia.h"
 
 #pragma mark - Shared log
 
@@ -44,6 +46,7 @@ void ZCLog(NSString *format, ...) {
 	static dispatch_once_t once;
 	dispatch_once(&once, ^{
 		df = [NSDateFormatter new];
+		df.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];   // 24 hours, whatever the phone shows
 		df.dateFormat = @"yyyy-MM-dd HH:mm:ss";
 		df.timeZone = [NSTimeZone timeZoneWithAbbreviation:@"UTC"];
 	});
@@ -249,10 +252,144 @@ static void ZCRemoveAfterDelivery(NSString *identifier) {
 static long long ZCGlobalID(id service) {
 	@try {
 		id v = [[service valueForKey:@"payload"] valueForKey:@"globalID"];
-		return [v respondsToSelector:@selector(longLongValue)] ? [v longLongValue] : 0;
+		long long gid = [v respondsToSelector:@selector(longLongValue)] ? [v longLongValue] : 0;
+		return gid > 0 ? gid : PVPushNumber([[service valueForKey:@"payload"] valueForKey:@"dataInfo"], @[ @"msgId", @"globalMsgId" ], 0);
 	} @catch (NSException *e) {
 		return 0;
 	}
+}
+
+#pragma mark - The words Zalo had ready
+
+// Zalo's extension opens the message first and only then decides whether to show it. When
+// it decides not to (most often: the app already has this message over its own connection)
+// it hands back an empty notice. Its App Store build may drop such a push; a re-signed one
+// may not, and iOS then shows the wordless "Bạn có thông báo mới". The opened words are
+// still in the extension at that moment, so they are used instead.
+enum {
+	// Zalo's number for this one is 0: "the messages were read on the computer, take their
+	// notices away". It comes as a push of its own, has nothing in it to show, and was the
+	// wordless "Bạn có thông báo mới" most often seen.
+	ZCReadOnPC = 1,
+	ZCSilent = 2,       // a push meant for the app alone, no reason given
+	ZCFault = 100,      // + Zalo's number: 2 another account, 3 no session, 4 not readable
+	ZCAlbumSame = 20001, ZCGotAlready = 20002, ZCReadAlready = 20003, ZCMuted = 20004,
+	ZCLessNoise = 20005, ZCTakenBack = 20006, ZCOpenedAlready = 20010,
+};
+static char kZCHeld;   // on the service object: @(why), 0 without a reason
+
+static BOOL ZCHeldOnPurpose(long why) {
+	return why == ZCReadOnPC || why == ZCAlbumSame || why == ZCReadAlready || why == ZCMuted || why == ZCLessNoise || why == ZCTakenBack;
+}
+// "Trò chuyện ẩn": Zalo marks such a notice with a category of its own.
+static BOOL ZCHiddenChat(id service) {
+	@try {
+		UNNotificationContent *c = [service valueForKey:@"bestAttemptContent"];
+		return [c isKindOfClass:UNNotificationContent.class] && [c.categoryIdentifier isEqualToString:@"cate.no.action"];
+	} @catch (NSException *e) { return NO; }
+}
+// The opened content, nil when it says no more than Apple's text or belongs to a hidden chat.
+static UNNotificationContent *ZCReadyWords(id service, UNNotificationContent *incoming) {
+	@try {
+		UNNotificationContent *c = [service valueForKey:@"bestAttemptContent"];
+		if (![c isKindOfClass:UNNotificationContent.class]) return nil;
+		if ([c.categoryIdentifier isEqualToString:@"cate.no.action"]) return nil;
+		// Never opened: this is still Apple's text, whatever it says.
+		if ([c.body ?: @"" isEqualToString:incoming.body ?: @""] && [c.title ?: @"" isEqualToString:incoming.title ?: @""]) return nil;
+		if (c.body.length && !PVIsGenericNotice(c.body)) return [c copy];
+		// "Lan: Bạn có tin nhắn mới" still says who wrote.
+		if (c.body.length && c.title.length && ![c.title isEqualToString:incoming.title ?: @""]) return [c copy];
+	} @catch (NSException *e) {}
+	return nil;
+}
+
+#pragma mark - The file behind a photo, video or voice
+
+// With Zalo closed only this extension sees a message arrive. When the sender takes it back
+// before Zalo is opened, the photo is gone, so it is fetched here, while the push is shown,
+// and left in the shared folder for Chống thu hồi.
+static NSURL *ZCMediaFolder(void) {
+	NSURL *group = getAppGroupPathIfExists();
+	if (!group) return nil;
+	NSURL *dir = [group URLByAppendingPathComponent:@"zalopv-media" isDirectory:YES];
+	[NSFileManager.defaultManager createDirectoryAtURL:dir withIntermediateDirectories:YES
+	    attributes:@{ NSFileProtectionKey: NSFileProtectionCompleteUntilFirstUserAuthentication } error:nil];
+	return dir;
+}
+static void ZCTidyMedia(NSURL *dir) {   // 48 hours, 100 MB
+	NSMutableArray *all = [NSMutableArray array];
+	unsigned long long sum = 0;
+	for (NSURL *u in [NSFileManager.defaultManager contentsOfDirectoryAtURL:dir includingPropertiesForKeys:@[ NSURLContentModificationDateKey, NSURLFileSizeKey ] options:0 error:nil]) {
+		NSDate *at = nil; NSNumber *n = nil;
+		[u getResourceValue:&at forKey:NSURLContentModificationDateKey error:nil];
+		[u getResourceValue:&n forKey:NSURLFileSizeKey error:nil];
+		if (-at.timeIntervalSinceNow > 48 * 3600) { [NSFileManager.defaultManager removeItemAtURL:u error:nil]; continue; }
+		[all addObject:@[ at ?: NSDate.distantPast, u, n ?: @0 ]]; sum += n.unsignedLongLongValue;
+	}
+	[all sortUsingComparator:^NSComparisonResult(NSArray *a, NSArray *b) { return [a[0] compare:b[0]]; }];
+	for (NSArray *one in all) {
+		if (sum <= 100ull << 20) break;
+		if ([NSFileManager.defaultManager removeItemAtURL:one[1] error:nil]) sum -= MIN(sum, [one[2] unsignedLongLongValue]);
+	}
+}
+static void ZCFetch(NSURLSession *session, NSArray<NSDictionary *> *from, NSUInteger i, long long gid, NSString *kind, void (^done)(BOOL ok)) {
+	NSURL *url = i < MIN(from.count, 4u) ? [NSURL URLWithString:from[i][@"url"]] : nil;
+	if (i >= MIN(from.count, 4u)) { done(NO); return; }
+	void (^next)(void) = ^{ ZCFetch(session, from, i + 1, gid, kind, done); };
+	if (!url.host.length) { next(); return; }
+	[[session downloadTaskWithURL:url completionHandler:^(NSURL *at, NSURLResponse *answer, NSError *error) {
+		NSInteger code = [answer isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse *)answer).statusCode : 200;
+		NSString *is = at && !error && code / 100 == 2 ? PVKindOfFile(at.path) : nil;
+		NSURL *dir = is ? ZCMediaFolder() : nil;
+		NSURL *to = [dir URLByAppendingPathComponent:[NSString stringWithFormat:@"%lld.%@", gid, is]];
+		[NSFileManager.defaultManager removeItemAtURL:to error:nil];
+		if (!dir || ![NSFileManager.defaultManager moveItemAtURL:at toURL:to error:nil]) { next(); return; }
+		BOOL film = [@[ @"mp4", @"mov" ] containsObject:is], sound = [@[ @"amr", @"aac", @"m4a", @"mp3", @"caf", @"wav" ] containsObject:is];
+		// A push for a video may only carry its cover picture.
+		NSString *real = film ? ([kind isEqualToString:@"voice"] ? @"voice" : [kind isEqualToString:@"gif"] ? @"gif" : @"video") : sound ? @"voice" : [kind isEqualToString:@"gif"] ? @"gif" : @"photo";
+		ZCUpdateStatus(^(NSMutableDictionary *d) {
+			NSMutableDictionary *recent = [d[@"recent"] isKindOfClass:NSDictionary.class] ? [d[@"recent"] mutableCopy] : [NSMutableDictionary dictionary];
+			NSString *k = [NSString stringWithFormat:@"p%lld", gid];
+			NSMutableDictionary *entry = [recent[k] mutableCopy];
+			if (!entry) return;
+			entry[@"file"] = to.lastPathComponent; entry[@"kind"] = real;
+			entry[@"url"] = from[i][@"url"];
+			if (![real isEqualToString:kind]) entry[@"cover"] = @YES;
+			recent[k] = entry; d[@"recent"] = recent;
+			d[@"nseMedia"] = @([d[@"nseMedia"] unsignedLongValue] + 1);
+		});
+		ZCTidyMedia(dir);
+		done(YES);
+	}] resume];
+}
+// done is called once: when the file is there, when there is none to be had, or never later than the session allows.
+static void ZCKeepMedia(id service, NSString *body, long long gid, NSDictionary *opts, void (^done)(BOOL ok)) {
+	NSString *kind = PVPushKind(body);
+	NSInteger mode = [opts[@"mediaMode"] integerValue];   // PVKeepMode: 0 by itself, 1 Wi-Fi only, 2 not in advance
+	if (!kind || gid <= 0 || ![opts[@"keepText"] boolValue] || mode == 2 || !ZCMediaFolder()) { done(NO); return; }
+	NSArray *from = nil;
+	@try {
+		id payload = [service valueForKey:@"payload"];
+		NSMutableArray *parts = [NSMutableArray array];
+		for (NSString *k in @[ @"dataInfo", @"contentInfo", @"apsInfo" ]) { id v = [payload valueForKey:k]; if (v) [parts addObject:v]; }
+		from = PVPushMedia(parts);
+	} @catch (NSException *e) {}
+	// Which fields such a push has: names only, for the log.
+	NSMutableSet *names = [NSMutableSet set];
+	for (NSDictionary *one in from) if ([one[@"key"] length] < 30) [names addObject:one[@"key"]];
+	ZCUpdateStatus(^(NSMutableDictionary *d) {
+		d[@"nseMediaSeen"] = @([d[@"nseMediaSeen"] unsignedLongValue] + 1);
+		NSMutableSet *all = [NSMutableSet setWithArray:[d[@"mediaKeys"] isKindOfClass:NSArray.class] ? d[@"mediaKeys"] : @[]];
+		for (NSString *n in names) [all addObject:[NSString stringWithFormat:@"%@:%@", kind, n]];
+		if (all.count <= 40) d[@"mediaKeys"] = [all.allObjects sortedArrayUsingSelector:@selector(compare:)];
+	});
+	if (!from.count) { done(NO); return; }
+	NSURLSessionConfiguration *c = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+	c.timeoutIntervalForRequest = 8; c.timeoutIntervalForResource = 20;
+	c.URLCache = nil;   // the extension has little memory
+	if (mode == 1 || [kind isEqualToString:@"video"]) c.allowsExpensiveNetworkAccess = NO;
+	NSURLSession *session = [NSURLSession sessionWithConfiguration:c];
+	ZCFetch(session, from, 0, gid, kind, ^(BOOL ok) { [session finishTasksAndInvalidate]; done(ok); });
 }
 
 #pragma mark - Never lose a notification
@@ -264,6 +401,7 @@ static long long ZCGlobalID(id service) {
 - (void)zpv_didReceiveNotificationRequest:(UNNotificationRequest *)request
                        withContentHandler:(void (^)(UNNotificationContent *))handler;
 - (void)zpv_serviceExtensionTimeWillExpire;
+- (void)zpv_suppressNotificationWithError:(NSError *)why;
 @end
 
 @implementation ZPVNotificationService
@@ -294,6 +432,7 @@ static long long ZCGlobalID(id service) {
 		});
 	}
 	id service = self;
+	objc_setAssociatedObject(service, &kZCHeld, nil, OBJC_ASSOCIATION_RETAIN);
 	// Zalo may answer from one thread while the time-out fires on another:
 	// only the first answer is passed on.
 	NSObject *once = [NSObject new];
@@ -306,24 +445,43 @@ static long long ZCGlobalID(id service) {
 		BOOL empty = !out.title.length && !out.body.length;
 		BOOL hadText = incoming.title.length || incoming.body.length;
 		BOOL changed = ![out.body isEqualToString:incoming.body ?: @""] || ![out.title isEqualToString:incoming.title ?: @""];
-		UNNotificationContent *finalOut = (empty && hadText) ? incoming : out;
-		BOOL generic = ZCIsGenericText(finalOut.body);
+		NSNumber *held = objc_getAssociatedObject(service, &kZCHeld);
+		long why = held.longValue;
+		UNNotificationContent *words = empty && hadText ? ZCReadyWords(service, incoming) : nil;
+		UNNotificationContent *finalOut = (empty && hadText) ? (words ?: incoming) : out;
+		// muted, already read, taken back; and what never had anything to show
+		BOOL onPurpose = empty && held && (ZCHeldOnPurpose(why) || (why == ZCSilent && !words));
+		BOOL generic = ZCIsGenericText(finalOut.body) || (empty && hadText && !words && !incoming.title.length);
 		ZCUpdateStatus(^(NSMutableDictionary *d) {
 			d[@"nseCallbacks"] = @([d[@"nseCallbacks"] unsignedLongValue] + 1);
+			if (words) d[@"nseWords"] = @([d[@"nseWords"] unsignedLongValue] + 1);
+			if (held) {
+				NSMutableDictionary *whys = [d[@"nseHeld"] isKindOfClass:NSDictionary.class] ? [d[@"nseHeld"] mutableCopy] : [NSMutableDictionary dictionary];
+				NSString *k = [NSString stringWithFormat:@"%ld", why];
+				if (whys[k] || whys.count < 20) whys[k] = @([whys[k] unsignedLongValue] + 1);
+				d[@"nseHeld"] = whys;
+			}
+			// The text that stands for "locked": the same one again and again, with no title.
+			if (hadText && !incoming.title.length && incoming.body.length < 60) {
+				if ([d[@"stubText"] isEqual:incoming.body]) d[@"stubCount"] = @([d[@"stubCount"] unsignedLongValue] + 1);
+				else if ([d[@"stubCount"] unsignedLongValue] < 3) { d[@"stubText"] = incoming.body; d[@"stubCount"] = @1; }
+			}
 			if (empty && hadText) d[@"nseEmptyFallback"] = @([d[@"nseEmptyFallback"] unsignedLongValue] + 1);
 			if (changed && !empty) d[@"nseRewritten"] = @([d[@"nseRewritten"] unsignedLongValue] + 1);
 		});
 		long long gid = ZCGlobalID(service);
-		ZCRecordPush(gid, finalOut.title, finalOut.body, generic, [opts[@"keepText"] boolValue]);
+		ZCRecordPush(gid, finalOut.title, finalOut.body, generic || (held && why == ZCTakenBack), [opts[@"keepText"] boolValue]);
 		void (^deliver)(BOOL) = ^(BOOL merged) {
-		UNNotificationContent *give = finalOut;
+		// One that goes away again carries no words: the app must not take it for the notice to keep.
+		UNNotificationContent *give = (merged || onPurpose || ([opts[@"quietHidden"] boolValue] && ZCHiddenChat(service))) && hadText ? incoming : finalOut;
 		// Promotions: dropped when iOS lets this build do that, otherwise
 		// delivered silently and removed right after.
 		// The same goes for a notice without words about a message the app has shown.
-		BOOL quiet = merged || ([opts[@"quietPromo"] boolValue] && PVIsPromoTitle(give.title));
+		BOOL hiddenChat = [opts[@"quietHidden"] boolValue] && ZCHiddenChat(service);
+		BOOL quiet = merged || onPurpose || hiddenChat || ([opts[@"quietPromo"] boolValue] && PVIsPromoTitle(give.title));
 		BOOL drop = quiet && ZCCanFilter();
 		NSURL *group = getAppGroupPathIfExists();
-		if (generic && gid > 0 && !merged) {   // so the app can still pair the two later
+		if ((generic || words) && gid > 0 && !quiet) {   // so the app can still pair the two later
 			UNMutableNotificationContent *marked = [give mutableCopy];
 			NSMutableDictionary *info = [marked.userInfo mutableCopy] ?: [NSMutableDictionary dictionary];
 			info[@"pvgid"] = [NSString stringWithFormat:@"%lld", gid];
@@ -339,6 +497,9 @@ static long long ZCGlobalID(id service) {
 			if (quiet) {
 				copy.sound = nil;
 				copy.badge = nil;
+				NSMutableDictionary *info = [copy.userInfo mutableCopy] ?: [NSMutableDictionary dictionary];
+				info[@"pvquiet"] = @1;
+				copy.userInfo = info;
 				if (@available(iOS 15.0, *)) copy.interruptionLevel = UNNotificationInterruptionLevelPassive;
 			} else {
 				copy.sound = [UNNotificationSound soundNamed:@"zpv-msg.caf"];
@@ -354,18 +515,34 @@ static long long ZCGlobalID(id service) {
 			else if (quiet) d[@"nseQuieted"] = @([d[@"nseQuieted"] unsignedLongValue] + 1);
 		});
 		ZCLog(@"push out after %.1fs: %@ generic=%d", -start.timeIntervalSinceNow,
-		      empty ? (hadText ? @"EMPTY -> keeping Apple's text" : @"empty (silent push)")
+		      empty ? (hadText ? (words ? @"EMPTY -> words Zalo had ready" : @"EMPTY -> keeping Apple's text") : @"empty (silent push)")
 		            : (changed ? @"decrypted / rewritten by Zalo" : @"unchanged"),
 		      generic);
-		if (quiet && !drop) ZCRemoveAfterDelivery(request.identifier);
-		if (handler) handler(give);
+		ZCLog(@"push held: why=%ld words=%d gid=%d", held ? why : -1L, words != nil, gid > 0);
+		void (^hand)(void) = ^{
+			if (quiet && !drop) ZCRemoveAfterDelivery(request.identifier);
+			if (handler) handler(give);
+		};
+		if (quiet || merged || (held && why == ZCGotAlready)) { hand(); return; }   // nothing to keep, or the app has it
+		// The notice waits a little for its file, since iOS may stop the extension once it is
+		// shown; a longer download goes on beside it as long as iOS allows.
+		dispatch_semaphore_t kept = dispatch_semaphore_create(0);
+		ZCKeepMedia(service, finalOut.body, gid, opts, ^(BOOL ok) { dispatch_semaphore_signal(kept); });
+		dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+			BOOL late = dispatch_semaphore_wait(kept, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) != 0;
+			if (late) [NSProcessInfo.processInfo performExpiringActivityWithReason:@"zpv-media" usingBlock:^(BOOL expired) {
+				if (!expired) dispatch_semaphore_wait(kept, dispatch_time(DISPATCH_TIME_NOW, 16 * NSEC_PER_SEC));
+			}];
+			hand();
+		});
 		};
 		// Zalo is kept awake and fetches the message over its own connection: give it a
 		// moment to show the real words, then this one is not needed.
-		if (generic && gid > 0 && -start.timeIntervalSinceNow < 15 && ZCAppAwake()) {
+		if (!onPurpose && (generic || words) && gid > 0 && -start.timeIntervalSinceNow < 15 && ZCAppAwake()) {
+			int turns = generic ? 14 : 6;   // with the words in hand, wait only a second and a half
 			dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
 				BOOL dealt = NO;
-				for (int i = 0; i < 14 && !(dealt = ZCAppDealtWith(gid)); i++) usleep(250000);
+				for (int i = 0; i < turns && !(dealt = ZCAppDealtWith(gid)); i++) usleep(250000);
 				deliver(dealt);
 			});
 			return;
@@ -379,6 +556,12 @@ static long long ZCGlobalID(id service) {
 	});
 	ZCLog(@"push: Zalo's extension ran out of time");
 	[self zpv_serviceExtensionTimeWillExpire];
+}
+- (void)zpv_suppressNotificationWithError:(NSError *)why {
+	BOOL chat = [why isKindOfClass:NSError.class] && [why.domain isEqualToString:@"me.zalo.suppress.notifications"];
+	long number = chat ? ((long)why.code ?: (long)ZCReadOnPC) : [why isKindOfClass:NSError.class] ? ZCFault + (long)why.code : (long)ZCSilent;
+	objc_setAssociatedObject(self, &kZCHeld, @(number), OBJC_ASSOCIATION_RETAIN);
+	[self zpv_suppressNotificationWithError:why];
 }
 @end
 
@@ -420,6 +603,8 @@ __attribute__((constructor)) static void ZPVCompatInit(void) {
 			         @selector(zpv_didReceiveNotificationRequest:withContentHandler:));
 			zpvGraft(service, ZPVNotificationService.class, @selector(serviceExtensionTimeWillExpire),
 			         @selector(zpv_serviceExtensionTimeWillExpire));
+			zpvGraft(service, ZPVNotificationService.class, NSSelectorFromString(@"_suppressNotificationWithError:"),
+			         @selector(zpv_suppressNotificationWithError:));
 		}
 
 		NSURL *group = getAppGroupPathIfExists();
@@ -429,6 +614,7 @@ __attribute__((constructor)) static void ZPVCompatInit(void) {
 			if (isNSE) {
 				d[@"nseLoaded"] = @([d[@"nseLoaded"] unsignedLongValue] + 1);
 				d[@"nseLoadedAt"] = @(now);
+				d[@"nseBuild"] = @"3.35.48";
 			} else if (!fbpIsAppExtensionProcess()) {
 				d[@"appLaunchedAt"] = @(now);
 			}

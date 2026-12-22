@@ -10,6 +10,7 @@
 #import "PVTile.h"
 #import "PVAntiRecall.h"
 #import "PVUtility.h"
+#import "PVKeep.h"
 #import <LocalAuthentication/LocalAuthentication.h>
 #import "PVBook.h"
 #import "PVBookUI.h"
@@ -111,9 +112,10 @@ static BOOL PVIsRecalled(id e) {
 }
 
 - (void)start {
-    [NSUserDefaults.standardUserDefaults registerDefaults:@{ PVRecallKeyEnabled: @YES, PVRecallKeyDays: @7, PVRecallKeyMax: @200, PVRecallKeyHide: @NO }];
+    [NSUserDefaults.standardUserDefaults registerDefaults:@{ PVRecallKeyEnabled: @YES, PVRecallKeyDays: @7, PVRecallKeyMax: @200, PVRecallKeyHide: @NO, PVKeepKeyMode: @(PVKeepSmart) }];
     gMyUid = [NSUserDefaults.standardUserDefaults stringForKey:@"pvrc.me"];
     _io = dispatch_queue_create("pv.recall", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
+    [PVKeep start];
     _cache = [NSMutableDictionary dictionary];
     _records = [NSMutableArray array];
     [self reindex];
@@ -142,6 +144,16 @@ static BOOL PVIsRecalled(id e) {
     }
     [self tidyArchive];
     dispatch_async(dispatch_get_main_queue(), ^{ [NSNotificationCenter.defaultCenter postNotificationName:PVRecallDidChange object:self]; });
+    // Files that were still on their way when Zalo was closed.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC), _io, ^{
+        if (!self.enabled) return;
+        int n = 0;
+        for (NSDictionary *r in self.records) {
+            if (!r[@"media"] || r[@"file"] || r[@"lost"] || NSDate.date.timeIntervalSince1970 - [r[@"recalledAt"] doubleValue] > 2 * 86400) continue;
+            [self fetchAgain:r];
+            if (++n >= 12) break;
+        }
+    });
 }
 
 - (BOOL)enabled { return [NSUserDefaults.standardUserDefaults boolForKey:PVRecallKeyEnabled]; }
@@ -179,6 +191,7 @@ static BOOL PVIsRecalled(id e) {
         after = _records.count;
         if (after != before) [self reindex];
     }
+    [self tidyFiles];
     if (after == before) return;
     PVLog(@"recall: tidied archive %lu -> %lu", (unsigned long)before, (unsigned long)after);
     [self scheduleSave];
@@ -236,16 +249,22 @@ static NSArray<NSString *> *PVKeysForMessageId(id mid, NSString *thread) {
     long long gid = PVLL(mid, @"globalId"), cid = PVLL(mid, @"clientId");
     if (gid > 0) [k addObject:[NSString stringWithFormat:@"g%@|%lld", t, gid]];
     if (cid > 0) [k addObject:[NSString stringWithFormat:@"c%@|%lld", t, cid]];
+    if (gid > 0) [k addObject:[NSString stringWithFormat:@"p%lld", gid]];   // known from a push only
     return k;
 }
 
 - (NSDictionary *)snapshot:(id)e text:(NSString *)text {
     NSString *thread = PVStr(e, @"threadId") ?: @"";
     NSNumber *group = PVKV(e, @"isGroup") ?: @NO;
-    return @{ @"gid": @(PVLL(e, @"globalId")), @"keys": PVKeysFor(e), @"thread": thread, @"fuid": PVStr(e, @"fuid") ?: @"",
+    NSMutableDictionary *s = [@{ @"gid": @(PVLL(e, @"globalId")), @"keys": PVKeysFor(e), @"thread": thread, @"fuid": PVStr(e, @"fuid") ?: @"",
               @"name": PVStr(e, @"displayname") ?: @"", @"text": text ?: @"", @"type": @(PVLL(e, @"_messagetype")),
-              @"group": group, @"ts": PVKV(e, @"ts") ?: @0, @"seen": @(NSDate.date.timeIntervalSince1970) };
+              @"group": group, @"ts": PVKV(e, @"ts") ?: @0, @"seen": @(NSDate.date.timeIntervalSince1970) } mutableCopy];
+    NSDictionary *media = [PVKeep describe:e];
+    if (media) s[@"media"] = media;
+    return s;
 }
+/// Photos, videos and voice have no words of their own; they are kept for what they are.
+static BOOL PVNothingIn(NSDictionary *snap) { return !snap[@"media"] && PVIsPlaceholder(snap[@"text"]); }
 
 - (NSDictionary *)cachedForKeys:(NSArray *)keys {
     @synchronized (self) { for (NSString *k in keys) { NSDictionary *c = _cache[k]; if (c) return c; } }
@@ -264,8 +283,20 @@ static NSArray<NSString *> *PVKeysForMessageId(id mid, NSString *thread) {
     PVLearnMe(e);
     NSString *text = PVStr(e, @"message");
     NSArray *keys = PVKeysFor(e);
-    if (!keys.count || PVIsPlaceholder(text) || PVIsRecalled(e)) return;
-    [self keep:[self snapshot:e text:text]];
+    if (!keys.count || PVIsRecalled(e)) return;
+    NSDictionary *snap = [self snapshot:e text:PVIsPlaceholder(text) ? @"" : text];
+    if (PVNothingIn(snap)) return;
+    [self keep:snap];
+    [self secure:e media:snap[@"media"]];
+}
+/// The file behind a message, set aside while the sender still leaves it there. Which of
+/// Zalo's steps shows us a message first differs: when it was the chat list, the message
+/// counted as known by the time it "arrived" and its file was never asked for.
+- (void)secure:(id)e media:(NSDictionary *)media {
+    if (![media[@"id"] length] || PVIsMine(e)) return;
+    double ts = [PVKV(e, @"ts") doubleValue], secs = ts > 1e12 ? ts / 1000.0 : ts;
+    if (secs > 0 && NSDate.date.timeIntervalSince1970 - secs > 86400) return;   // an old one Zalo is catching up on
+    [PVKeep arrived:e media:media];
 }
 
 - (void)notePushedText:(NSString *)text from:(NSString *)name globalId:(long long)gid at:(double)ts {
@@ -273,6 +304,14 @@ static NSArray<NSString *> *PVKeysForMessageId(id mid, NSString *thread) {
     NSString *key = [NSString stringWithFormat:@"p%lld", gid];
     if ([self cachedForKeys:@[ key ]]) return;
     [self keep:@{ @"gid": @(gid), @"keys": @[ key ], @"thread": @"", @"fuid": @"", @"name": name ?: @"", @"text": text,
+                  @"type": @0, @"group": @NO, @"ts": @(ts * 1000.0), @"seen": @(NSDate.date.timeIntervalSince1970) }];
+}
+
+- (void)notePushedMedia:(NSDictionary *)media text:(NSString *)text from:(NSString *)name globalId:(long long)gid at:(double)ts {
+    if (!self.enabled || gid <= 0) return;
+    NSString *key = [NSString stringWithFormat:@"p%lld", gid];
+    if ([self cachedForKeys:@[ key ]][@"media"]) return;   // Zalo has shown it since, with more to go by
+    [self keep:@{ @"gid": @(gid), @"keys": @[ key ], @"thread": @"", @"fuid": @"", @"name": name ?: @"", @"text": text ?: @"", @"media": media,
                   @"type": @0, @"group": @NO, @"ts": @(ts * 1000.0), @"seen": @(NSDate.date.timeIntervalSince1970) }];
 }
 
@@ -286,14 +325,16 @@ static NSArray<NSString *> *PVKeysForMessageId(id mid, NSString *thread) {
         if (cached && !PVIsMine(e)) [self file:cached];
         return;
     }
-    if (cached) return;
+    if (cached) { [self secure:e media:cached[@"media"]]; return; }
     NSString *text = PVStr(e, @"message");
-    if (PVIsPlaceholder(text)) return;
-    [self keep:[self snapshot:e text:text]];
+    NSDictionary *snap = [self snapshot:e text:PVIsPlaceholder(text) ? @"" : text];
+    if (PVNothingIn(snap)) return;
+    [self keep:snap];
+    [self secure:e media:snap[@"media"]];
 }
 
 - (void)file:(NSDictionary *)snap {
-    if (PVIsPlaceholder(snap[@"text"])) return;
+    if (PVNothingIn(snap)) return;
     NSArray *keys = snap[@"keys"] ?: @[];
     BOOL added = NO;
     @synchronized (self) {
@@ -307,9 +348,52 @@ static NSArray<NSString *> *PVKeysForMessageId(id mid, NSString *thread) {
         added = YES;
     }
     if (!added) return;
+    NSDictionary *media = snap[@"media"];
+    if ([media[@"id"] length]) [PVKeep recalled:media done:^(NSString *file) { [self attach:file to:keys]; }];
+    PVLog(@"recall: record %@", media[@"kind"] ?: @"text");   // what it was, for the exported log
     PVLog(@"recall: KEPT recalled message from %@ (%@)", snap[@"name"], keys.firstObject);
     [self scheduleSave];
     dispatch_async(dispatch_get_main_queue(), ^{ [NSNotificationCenter.defaultCenter postNotificationName:PVRecallDidChange object:self]; });
+}
+
+/// The photo, video or voice of an archived message is on the phone now, or could not be had.
+- (void)attach:(NSString *)file to:(NSArray *)keys {
+    @synchronized (self) {
+        NSDictionary *r = nil;
+        for (NSString *k in keys) if ((r = _index[k])) break;
+        NSUInteger at = r ? [_records indexOfObjectIdenticalTo:(id)r] : NSNotFound;
+        if (at == NSNotFound) return;
+        NSMutableDictionary *n = [r mutableCopy];
+        n[file ? @"file" : @"lost"] = file ?: @YES;
+        if (file) [n removeObjectForKey:@"lost"];
+        _records[at] = n;
+        [self reindex];
+    }
+    [self scheduleSave];
+    dispatch_async(dispatch_get_main_queue(), ^{ [NSNotificationCenter.defaultCenter postNotificationName:PVRecallDidChange object:self]; });
+}
+/// Asks once more for the file of an archived message: Zalo was closed while it was still
+/// coming, or there was no network then.
+- (void)fetchAgain:(NSDictionary *)r {
+    NSDictionary *media = [r[@"media"] isKindOfClass:NSDictionary.class] ? r[@"media"] : nil;
+    if (![media[@"id"] length] || [PVKeep fileNamed:r[@"file"]]) return;
+    static NSMutableSet *asking; static dispatch_once_t once;
+    dispatch_once(&once, ^{ asking = [NSMutableSet set]; });
+    NSString *ident = media[@"id"];
+    @synchronized (asking) { if ([asking containsObject:ident]) return; [asking addObject:ident]; }
+    NSArray *keys = [r[@"keys"] isKindOfClass:NSArray.class] ? r[@"keys"] : @[];
+    [PVKeep recalled:media done:^(NSString *file) {
+        @synchronized (asking) { [asking removeObject:ident]; }
+        [self attach:file to:keys];
+    }];
+}
+- (void)tidyFiles {
+    NSMutableSet *names = [NSMutableSet set];
+    @synchronized (self) {
+        if (!_loaded) return;
+        for (NSDictionary *r in _records) if ([r[@"file"] isKindOfClass:NSString.class]) [names addObject:r[@"file"]];
+    }
+    [PVKeep tidyKeeping:names];
 }
 
 - (void)reindex {
@@ -332,7 +416,7 @@ static NSArray<NSString *> *PVKeysForMessageId(id mid, NSString *thread) {
     if (cached) { [self file:cached]; return; }
     if (PVIsPlaceholder(text)) text = PVStr(e, @"_originTextRecallMsg");
     if (PVIsPlaceholder(text)) text = PVStr(e, @"message");
-    if (!PVIsPlaceholder(text)) [self file:[self snapshot:e text:text]];
+    [self file:[self snapshot:e text:PVIsPlaceholder(text) ? @"" : text]];   // left out when there is nothing in it
 }
 
 - (void)noteRecallOperation:(id)op from:(NSString *)where {
@@ -351,7 +435,7 @@ static NSArray<NSString *> *PVKeysForMessageId(id mid, NSString *thread) {
 - (void)noteRecallOfGlobalId:(long long)gid byEntity:(id)u {
     if (!self.enabled || gid <= 0) return;
     NSString *thread = PVStr(u, @"threadId") ?: @"";
-    NSDictionary *cached = [self cachedForKeys:@[ [NSString stringWithFormat:@"g%@|%lld", thread, gid] ]];
+    NSDictionary *cached = [self cachedForKeys:@[ [NSString stringWithFormat:@"g%@|%lld", thread, gid], [NSString stringWithFormat:@"p%lld", gid] ]];
     PVLog(@"recall: updateDBUndo g%@|%lld cached=%d", thread, gid, cached != nil);
     if (!cached) return;
     NSString *by = PVStr(u, @"fuid");
@@ -372,11 +456,13 @@ static NSArray<NSString *> *PVKeysForMessageId(id mid, NSString *thread) {
 }
 - (void)removeRecord:(NSDictionary *)r {
     @synchronized (self) { [_records removeObject:(id)r]; [self reindex]; }
+    [self tidyFiles];
     [self scheduleSave];
     [NSNotificationCenter.defaultCenter postNotificationName:PVRecallDidChange object:self];
 }
 - (void)clear {
     @synchronized (self) { [_records removeAllObjects]; [_cache removeAllObjects]; [self reindex]; }
+    [PVKeep clear];
     [self scheduleSave];
     [NSNotificationCenter.defaultCenter postNotificationName:PVRecallDidChange object:self];
 }
@@ -387,7 +473,7 @@ static NSArray<NSString *> *PVKeysForMessageId(id mid, NSString *thread) {
     NSDictionary *r = [self recordForEntity:e];
     if (!r) { [self noteSeen:e]; r = [self recordForEntity:e]; }
     if (!r) return nil;
-    return [@"↩︎ Đã thu hồi: " stringByAppendingString:[PVAntiRecall previewOf:r]];
+    return [NSString stringWithFormat:@"↩︎ Đã thu hồi: %@%@", [PVAntiRecall previewOf:r], r[@"media"] ? @" · chạm để xem" : @""];
 }
 
 #pragma mark - Showing it
@@ -395,6 +481,14 @@ static NSArray<NSString *> *PVKeysForMessageId(id mid, NSString *thread) {
 /// Media messages carry JSON; show a label and any link instead of raw JSON.
 + (NSString *)previewOf:(NSDictionary *)r {
     NSString *t = r[@"text"];
+    NSDictionary *m = r[@"media"];
+    if ([m isKindOfClass:NSDictionary.class]) {
+        NSString *label = [PVKeep labelOf:m];
+        if ([m[@"kind"] isEqualToString:@"card"]) return label;
+        if (r[@"lost"] && !r[@"file"]) return [label stringByAppendingString:@" (chưa kịp giữ tệp)"];
+        BOOL words = t.length && ![t hasPrefix:@"{"] && ![t hasPrefix:@"["] && ![t hasPrefix:@"http"];
+        return words ? [NSString stringWithFormat:@"%@: %@", label, t] : label;
+    }
     if ([t hasPrefix:@"{"] || [t hasPrefix:@"["]) {
         id j = [NSJSONSerialization JSONObjectWithData:[t dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
         if ([j isKindOfClass:NSDictionary.class]) {
@@ -446,6 +540,7 @@ static id PVCellEntity(UIView *cell) {
         return;
     }
     NSString *line = [@"↩︎ Đã thu hồi: " stringByAppendingString:[[PVAntiRecall previewOf:r] stringByReplacingOccurrencesOfString:@"\n" withString:@" "]];
+    if (r[@"media"]) line = [line stringByAppendingString:@" · chạm để xem"];
     UILabel *l = objc_getAssociatedObject(cell, &kLabelKey);
     if (!l || ![l isDescendantOfView:cell]) {
         id own = PVKV(cell, @"internalLabel");
@@ -493,9 +588,36 @@ static id PVCellEntity(UIView *cell) {
     f.dateFormat = @"HH:mm dd/MM/yyyy";
     NSString *when = [f stringFromDate:[NSDate dateWithTimeIntervalSince1970:[r[@"recalledAt"] doubleValue]]];
     NSString *who = [r[@"name"] length] ? r[@"name"] : @"Người gửi";
+    NSDictionary *m = [r[@"media"] isKindOfClass:NSDictionary.class] ? r[@"media"] : nil;
+    NSURL *file = [PVKeep fileNamed:r[@"file"]];
+    if (m && file) {
+        [PVKeep show:file kind:m[@"kind"] title:who subtitle:[NSString stringWithFormat:@"%@ · thu hồi %@", [PVKeep labelOf:m], when] from:vc];
+        return;
+    }
     UIAlertController *a = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"%@ đã thu hồi lúc %@", who, when]
                                                                message:[PVAntiRecall previewOf:r] preferredStyle:UIAlertControllerStyleAlert];
     NSString *raw = r[@"text"];
+    if ([m[@"kind"] isEqualToString:@"card"]) {
+        NSString *phone = m[@"phone"], *note = m[@"note"];
+        a.message = [@[ [PVKeep labelOf:m], note ?: @"" ] componentsJoinedByString:note.length ? @"\n" : @""];
+        raw = [NSString stringWithFormat:@"%@%@%@", m[@"name"] ?: @"", phone.length ? @" · " : @"", phone ?: @""];
+        NSString *digits = [[phone componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"+0123456789"].invertedSet] componentsJoinedByString:@""];
+        if (digits.length >= 6) {
+            [a addAction:[UIAlertAction actionWithTitle:@"Chép số điện thoại" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+                UIPasteboard.generalPasteboard.string = digits; [PVBookUI toast:@"Đã chép số"];
+            }]];
+            [a addAction:[UIAlertAction actionWithTitle:[@"Gọi " stringByAppendingString:digits] style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+                [UIApplication.sharedApplication openURL:[NSURL URLWithString:[@"tel:" stringByAppendingString:digits]] options:@{} completionHandler:nil];
+            }]];
+        }
+    } else if (m) {
+        a.message = r[@"lost"] ? @"Người gửi thu hồi trước khi máy kịp giữ tệp này. Zalỏ đang thử tải lại, hãy mở lại sau vài giây."
+                               : @"Đang lấy tệp, hãy mở lại sau vài giây.";
+        [PVAntiRecall.shared fetchAgain:r];
+        [a addAction:[UIAlertAction actionWithTitle:@"Đóng" style:UIAlertActionStyleCancel handler:nil]];
+        [vc presentViewController:a animated:YES completion:nil];
+        return;
+    }
     [a addAction:[UIAlertAction actionWithTitle:@"Chép nội dung" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
         UIPasteboard.generalPasteboard.string = raw; [PVBookUI toast:@"Đã chép"];
     }]];
@@ -543,7 +665,7 @@ static id PVCellEntity(UIView *cell) {
     NSString *q = PVBookFold(_search.searchBar.text);
     NSMutableArray *out = [NSMutableArray array];
     for (NSDictionary *r in PVAntiRecall.shared.records)
-        if (!q.length || [PVBookFold([NSString stringWithFormat:@"%@ %@", r[@"name"], r[@"text"]]) containsString:q]) [out addObject:r];
+        if (!q.length || [PVBookFold([NSString stringWithFormat:@"%@ %@", r[@"name"], [PVAntiRecall previewOf:r]]) containsString:q]) [out addObject:r];
     _shown = out;
     [self.tableView reloadData];
 }
@@ -587,9 +709,21 @@ static NSString *PVDaysText(NSInteger d) { return d <= 0 ? @"Không tự xoá" :
     s.popoverPresentationController.sourceView = src;
     [self presentViewController:s animated:YES completion:nil];
 }
+static NSString *PVModeText(NSInteger m) { return m == PVKeepNone ? @"Không" : m == PVKeepWifi ? @"Chỉ Wi-Fi" : @"Tự động"; }
+- (void)pickMode:(UIView *)src {
+    UIAlertController *s = [UIAlertController alertControllerWithTitle:@"Giữ sẵn ảnh, video, voice"
+        message:@"Tải sẵn tin mới nhận để còn xem được khi bị thu hồi. Bản giữ sẵn tự xoá sau 48 giờ, tối đa 500 MB." preferredStyle:UIAlertControllerStyleActionSheet];
+    NSArray *all = @[ @[ @(PVKeepSmart), @"Tự động (video chỉ tải khi có Wi-Fi)" ], @[ @(PVKeepWifi), @"Chỉ khi có Wi-Fi" ], @[ @(PVKeepNone), @"Không tải sẵn" ] ];
+    for (NSArray *one in all) [s addAction:[UIAlertAction actionWithTitle:one[1] style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        [NSUserDefaults.standardUserDefaults setInteger:[one[0] integerValue] forKey:PVKeepKeyMode]; PVUWriteOptions(); [self reload];
+    }]];
+    [s addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+    s.popoverPresentationController.sourceView = src;
+    [self presentViewController:s animated:YES completion:nil];
+}
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 2; }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s {
-    if (s == 0) return 4;
+    if (s == 0) return 5;
     return self.hidden ? 1 : MAX(1, (NSInteger)_shown.count);
 }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s {
@@ -597,7 +731,7 @@ static NSString *PVDaysText(NSInteger d) { return d <= 0 ? @"Không tự xoá" :
     return self.hidden ? @"Tin đã bị thu hồi" : [NSString stringWithFormat:@"Tin đã bị thu hồi (%lu)", (unsigned long)_shown.count];
 }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
-    return s == 0 ? @"Khi người gửi thu hồi, nội dung gốc hiện màu cam trong khung chat và được lưu ở danh sách dưới. Tin đến lúc app đóng cũng được giữ tạm tối đa 48 giờ nếu chứng chỉ ký có App Group. Danh sách tự dọn theo số ngày đã chọn; khi đầy, tin cũ nhất bị ghi đè. Bật \"Ẩn danh sách\" để phải dùng Face ID / mật mã mới xem được." : nil;
+    return s == 0 ? @"Khi người gửi thu hồi, nội dung gốc hiện màu cam trong khung chat và được lưu ở danh sách dưới, kể cả ảnh, video, tin thoại và danh thiếp. Tin đến lúc app đóng cũng được giữ tạm tối đa 48 giờ nếu chứng chỉ ký có App Group. Danh sách tự dọn theo số ngày đã chọn; khi đầy, tin cũ nhất bị ghi đè. Bật \"Ẩn danh sách\" để phải dùng Face ID / mật mã mới xem được." : nil;
 }
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
     UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:(ip.section == 0 && ip.row >= 2) ? UITableViewCellStyleValue1 : UITableViewCellStyleSubtitle reuseIdentifier:nil];
@@ -617,9 +751,11 @@ static NSString *PVDaysText(NSInteger d) { return d <= 0 ? @"Không tự xoá" :
             c.textLabel.text = ip.row == 0 ? @"Chống thu hồi tin nhắn" : @"Ẩn danh sách";
             c.imageView.image = PVTile(ip.row == 0 ? @"arrow.uturn.backward.circle.fill" : @"eye.slash.fill");
         } else {
-            c.textLabel.text = ip.row == 2 ? @"Tự dọn" : @"Giữ tối đa";
-            c.detailTextLabel.text = ip.row == 2 ? PVDaysText([d integerForKey:PVRecallKeyDays]) : [NSString stringWithFormat:@"%ld tin", (long)PVArchiveMax()];
-            c.imageView.image = PVTile(ip.row == 2 ? @"clock.arrow.circlepath" : @"tray.full.fill");
+            c.textLabel.text = ip.row == 2 ? @"Tự dọn" : ip.row == 3 ? @"Giữ tối đa" : @"Giữ sẵn ảnh, video, voice";
+            c.detailTextLabel.text = ip.row == 2 ? PVDaysText([d integerForKey:PVRecallKeyDays]) : ip.row == 3 ? [NSString stringWithFormat:@"%ld tin", (long)PVArchiveMax()]
+                : PVModeText([d integerForKey:PVKeepKeyMode]);
+            c.textLabel.adjustsFontSizeToFitWidth = YES;
+            c.imageView.image = PVTile(ip.row == 2 ? @"clock.arrow.circlepath" : ip.row == 3 ? @"tray.full.fill" : @"photo.on.rectangle.angled");
             c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         }
         return c;
@@ -641,7 +777,11 @@ static NSString *PVDaysText(NSInteger d) { return d <= 0 ? @"Không tự xoá" :
                         [f stringFromDate:[NSDate dateWithTimeIntervalSince1970:[r[@"recalledAt"] doubleValue]]],
                         [r[@"group"] boolValue] ? @" · nhóm" : @""];
     c.detailTextLabel.text = [PVAntiRecall previewOf:r];
-    c.imageView.image = PVTile(@"arrow.uturn.backward");
+    NSString *kind = [r[@"media"] isKindOfClass:NSDictionary.class] ? r[@"media"][@"kind"] : nil;
+    c.imageView.image = PVTile([kind isEqualToString:@"card"] ? @"person.crop.rectangle.fill" : [kind isEqualToString:@"voice"] ? @"waveform" : [kind isEqualToString:@"video"] ? @"video.fill"
+                               : kind ? @"photo.fill" : @"arrow.uturn.backward");
+    __weak UITableViewCell *weak = c;
+    if (r[@"file"]) [PVKeep thumbnailFor:r[@"file"] kind:kind done:^(UIImage *i) { if (i) { weak.imageView.image = i; [weak setNeedsLayout]; } }];
     return c;
 }
 - (void)toggled:(UISwitch *)sw {
@@ -652,7 +792,7 @@ static NSString *PVDaysText(NSInteger d) { return d <= 0 ? @"Không tự xoá" :
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [t deselectRowAtIndexPath:ip animated:YES];
     UIView *cell = [t cellForRowAtIndexPath:ip];
-    if (ip.section == 0) { if (ip.row == 2) [self pickDays:cell]; else if (ip.row == 3) [self pickMax:cell]; return; }
+    if (ip.section == 0) { if (ip.row == 2) [self pickDays:cell]; else if (ip.row == 3) [self pickMax:cell]; else if (ip.row == 4) [self pickMode:cell]; return; }
     if (self.hidden) { if (_shown.count) [self unlock]; return; }
     if (!_shown.count) return;
     [PVAntiRecall showRecord:_shown[ip.row] from:self source:cell];

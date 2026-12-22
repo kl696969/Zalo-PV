@@ -12,6 +12,60 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.48
+
+Bản này có **hai tệp** cần thay cùng lúc: `ZaloPV.dylib` và `ZaloPVCompat.dylib` (tệp thứ hai chạy trong tiện ích thông báo).
+
+- **Bớt thông báo trống chữ:** khi bạn đọc tin trên máy tính, máy chủ gửi thêm một gói để xoá thông báo cũ trên điện thoại. Gói này không có nội dung, nhưng bản ký lại vẫn hiện nó thành "Bạn có thông báo mới". Nay Zalỏ cho nó đến im lặng rồi gỡ đi.
+- **Chống thu hồi khi đã tắt hẳn Zalo:** ảnh, video, tin thoại được tải ngay trong lúc thông báo hiện, nếu gói thông báo có kèm địa chỉ tệp. Tin mã hoá đầu cuối thì không tải được theo cách này. Video có thể chỉ còn ảnh bìa.
+- Nếu Zalỏ bị văng, lần mở sau nhật ký ghi lại vị trí trong mã (không có tên hay nội dung). iOS có thể đưa báo cáo này trễ một chút.
+- Trang tìm kiếm không còn đen khi không có kết quả; nút "+" ở Chuyển tài khoản có kính.
+
+## Bản 3.35.47
+
+- **Xuất nhật ký lỗi** ghi thêm chuyện gì xảy ra với âm thanh và camera khi rời Zalỏ lúc đang gọi (để tìm nguyên nhân lỗi "Loa của bạn bị lỗi" và biểu tượng cuộc gọi còn lại sau khi tắt). Không có tên, số hay nội dung; chưa thay đổi cách cuộc gọi hoạt động.
+
+## Bản 3.35.46
+
+- **Chống thu hồi giữ được tin thoại và video:** Zalỏ lấy tệp ngay khi tin tới (trước đây có lúc bỏ sót), và khi bộ tải của Zalo không trả lời thì tải thẳng từ địa chỉ trong tin. Tin thoại được lấy gần như tức thì. Nhận thêm video gửi dạng tệp.
+- Tệp đang tải dở lúc đóng Zalo được tải tiếp ở lần mở sau; chạm vào tin đã thu hồi cũng thử tải lại.
+- Video chỉ được giữ sẵn khi có Wi-Fi và không quá 40 MB (đổi trong **Chống thu hồi**). Không có Wi-Fi thì chỉ thử tải sau khi tin bị thu hồi, có thể không còn.
+- **Xuất nhật ký lỗi** ghi lại từng thông báo tới (có chữ hay không) và cài đặt xem trước của iPhone. Không có tên hay nội dung.
+
+## Bản 3.35.44
+
+- **Sticker không còn khung kính:** sticker đơn, cụm nhiều sticker và ảnh không kèm chữ hiện trong suốt như Zalo gốc. Khi trả lời tin khác thì vẫn có bong bóng.
+- **Bong bóng hết thò ra một bên:** kính vừa khít phần nội dung (ảnh, GIF, danh thiếp, thẻ cuộc gọi).
+- **Thêm kính trong chat:** danh thiếp và hai nút dưới, "Sao chép số điện thoại", nút chia sẻ cạnh ảnh, số đếm khi thả tim, "Ảnh đã hết hạn", thanh "Người này chưa là bạn", 12 nút trong bảng "•••" (giữ màu của từng nút).
+- **Gửi danh thiếp:** ô tìm kiếm còn một lớp kính, thanh gửi phía dưới có nền kính, bỏ ô vuông đen quanh nút gửi.
+- **Trang Thông tin:** kính cho ba nút tròn và nhãn "Mới".
+- **Đăng nhật ký:** bỏ khung kính đè lên ảnh nền, bỏ vòng tròn thừa sau nút "Aa", sửa nút "Với bạn bè"; trang chọn ảnh không còn nhìn xuyên xuống bài đang viết; "Ai được xem bài đăng này?" có hình nền và kính.
+- **Trang cá nhân:** bỏ vòng đen quanh tim và quanh ảnh đại diện, ảnh bìa không còn bị kính làm mờ, bài viết không chạy lồng vào tên và đồng hồ, nút "Đăng bài" / "Nhắn tin" và viên nhạc bằng kính.
+- **Lời mời kết bạn:** kính cho thanh "Đã nhận / Đã gửi", mọi dòng (dòng mới là kính xanh thay cho dải xanh đặc) và nút Từ chối / Đồng ý.
+
+## Bản 3.35.43
+
+- **Chống thu hồi ảnh, video, tin thoại và danh thiếp:** tin mới nhận được giữ sẵn tối đa 48 giờ (500 MB). Khi bị thu hồi, chạm vào dòng màu cam trong chat hoặc mở **Tin đã bị thu hồi** để xem, nghe, lưu vào Ảnh hoặc chia sẻ. Danh thiếp giữ tên và số điện thoại. Chọn tải sẵn **Tự động / Chỉ Wi-Fi / Không** trong trang Chống thu hồi.
+- **Sửa cuộc gọi bấm nghe mà bên kia vẫn đổ chuông, và tin đến mà không báo:** khi Zalỏ xuống nền, kết nối nay được báo đúng trạng thái cho máy chủ. Trước đây tính năng giữ chạy nền che trạng thái này, nên khi iPhone tạm dừng ứng dụng thì tin và cuộc gọi đi vào một kết nối đã chết.
+- **Giữ chạy nền** nay tắt sẵn cho đỡ tốn pin, vì thông báo qua Apple đã có tên và nội dung. Tự trả lời khi vắng vẫn tự giữ chạy nền khi bật.
+- **Gửi ảnh, video nét nhất:** dùng mức cao nhất tài khoản được phép. Bản gốc là quyền của gói zCloud trả phí; ép gửi gốc khi không có gói làm ảnh kém hơn HD.
+- **Xuất nhật ký lỗi** ghi thêm các bước gửi sticker và số thông báo đang có trên máy.
+
+## Bản 3.35.42
+
+- **Thông báo có tên và nội dung thật:** nhiều thông báo trước đây chỉ hiện "Bạn có thông báo mới" dù Zalo đã mở khoá được chữ, vì Zalo quyết định không hiện (thường do ứng dụng đang chạy nền đã nhận tin đó rồi). Nay Zalỏ dùng lại phần chữ đã mở khoá.
+- Thông báo của chat đã tắt tiếng, tin đã đọc ở máy khác, tin đã thu hồi không còn hiện thành "Bạn có thông báo mới".
+- Hai tin liền nhau trong một chat không còn bị nhầm là một.
+- **Xuất nhật ký lỗi** ghi thêm số lần Zalo không hiện thông báo và mã lý do. Không có tên hay nội dung.
+
+## Bản 3.35.41
+
+- **Cuộc gọi không còn đứng ở "đang kết nối" / "đang kết thúc":** khi phần xử lý cuộc gọi của Zalo bị giữ lại, bấm Nghe hay Kết thúc chỉ chờ tối đa khoảng 1 giây rồi chạy tiếp, thay vì chờ mãi làm mọi nút đều đơ. Cuộc gọi bình thường không đổi gì. Nhật ký ghi lại lúc bị giữ và chỗ đang giữ.
+
+## Bản 3.35.40
+
+- **Xuất nhật ký lỗi** không còn trống trên máy để giờ 12 tiếng. Trên các máy đó giờ trong nhật ký có chữ "SA/CH", bộ lọc lúc xuất không nhận ra nên bỏ hết. Các dòng cũ đã ghi trên máy cũng đọc lại được, chỉ cần cài đè, không gỡ ứng dụng.
+
 ## Bản 3.35.39
 
 - **Hết hai thông báo cho một tin:** khi Zalỏ đang chạy nền và đã hiện tin có tên, có chữ, thì dòng "Bạn có thông báo mới" (thông báo Zalo gửi qua Apple, bản ký lại không mở khoá được chữ) bị gộp đi. Khi ứng dụng đã tắt hẳn, dòng đó vẫn hiện như cũ để không lỡ tin.
