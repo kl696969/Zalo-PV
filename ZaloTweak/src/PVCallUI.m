@@ -601,7 +601,7 @@ static void PVAskReply(UIViewController *from, void (^done)(BOOL on)) {
         [PVMenuItem toggle:@"Ẩn \"Đã xem\"" symbol:@"eye.slash.fill" tone:PVTonePurple detail:nil isOn:^BOOL{ return PVXGhost(); } flip:^(BOOL on) {
             [d setBool:on forKey:@"pvx.ghost"];
         }],
-        [PVMenuItem toggle:@"Tự trả lời" symbol:@"arrowshape.turn.up.left.fill" tone:PVToneBlue detail:nil isOn:^BOOL{ return [d boolForKey:PVReplyKeyEnabled]; } flip:^(BOOL on) {
+        [PVMenuItem toggle:@"Tin vắng mặt" symbol:@"arrowshape.turn.up.left.fill" tone:PVToneBlue detail:nil isOn:^BOOL{ return [d boolForKey:PVReplyKeyEnabled]; } flip:^(BOOL on) {
             if (!on) { PVStopReply(); [weak refreshSoon]; }
             else if (weak) PVAskReply(weak, ^(BOOL yes) { [weak refreshSoon]; });
         }],
@@ -657,7 +657,8 @@ static NSString *PVCount(NSUInteger n, NSString *unit) { return n ? [NSString st
     ] footer:nil]];
     [all addObject:[PVMenuSection title:@"Tin nhắn và cuộc gọi" style:PVMenuRows items:@[
         go(@"Tin đã bị thu hồi", @"tray.full.fill", PVToneOrange, PVCount(PVAntiRecall.shared.records.count, @"tin"), ^{ return [PVAntiRecall archiveController]; }),
-        go(@"Cài đặt tự trả lời", @"arrowshape.turn.up.left.fill", PVToneBlue, nil, ^UIViewController *{ return [PVAutoReplyPlus controller]; }),
+        go(@"Auto trả lời theo từ khoá", @"text.bubble.fill", PVToneOrange, [PVAutoReplyPlus.shared menuSummary], ^UIViewController *{ return [PVAutoReplyPlus controller]; }),
+        go(@"Tự trả lời khi vắng", @"arrowshape.turn.up.left.fill", PVToneBlue, nil, ^UIViewController *{ return [PVAutoReplyController new]; }),
         go(@"Dịch tin nhắn", @"character.bubble.fill", PVToneTeal, nil, ^{ return PVTranslateController(); }),
         go(@"Bản ghi âm cuộc gọi", @"waveform", PVToneRed, nil, ^UIViewController *{ return [PVRecordsController new]; }),
         go(@"Tải ảnh, video, Story", @"arrow.down.circle.fill", PVToneGreen, PVCount(PVMedia.shared.recentVideos.count, @"video"), ^{ return [PVMedia videosController]; }),

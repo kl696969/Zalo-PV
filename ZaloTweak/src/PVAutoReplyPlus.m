@@ -25,7 +25,11 @@
 #import <objc/message.h>
 #import <objc/runtime.h>
 
-NSString *const PVReplyKeyKeywordOnly = @"pvar.keywordOnly";
+NSString *const PVKeywordReplyKeyEnabled        = @"pvarp.enabled";
+NSString *const PVKeywordReplyKeyOnlyBackground = @"pvarp.onlyBg";
+NSString *const PVKeywordReplyKeyCooldownSec    = @"pvarp.cooldownSec";
+NSString *const PVKeywordReplyKeyDelaySec       = @"pvarp.delaySec";
+static NSString *const kPVKRCancelledKey        = @"pvarp.cancelled";
 
 static NSString *const kTemplatesFile = @"reply-templates.json";
 static NSString *const kRulesFile     = @"reply-rules.json";
@@ -41,6 +45,12 @@ typedef NS_ENUM(NSInteger, PVMatchMode) {
 };
 
 static NSUserDefaults *PVRPPrefs(void) { return NSUserDefaults.standardUserDefaults; }
+
+static id PVRPGet(id obj, NSString *key) {
+    SEL s = NSSelectorFromString(key);
+    if (!obj || ![obj respondsToSelector:s]) return nil;
+    @try { return [obj valueForKey:key]; } @catch (__unused NSException *e) { return nil; }
+}
 
 static NSString *PVRPFold(NSString *s) {
     NSString *f = [[s ?: @"" stringByFoldingWithOptions:NSDiacriticInsensitiveSearch | NSCaseInsensitiveSearch | NSWidthInsensitiveSearch
@@ -257,6 +267,10 @@ static BOOL PVRPSendPHAsset(NSString *assetId, NSString *thread) {
 @implementation PVAutoReplyPlus {
     BOOL _loaded;
     BOOL _loadFailed;
+    NSMutableArray<NSString *> *_log;
+    NSMutableOrderedSet<NSString *> *_handled;
+    NSMutableSet<NSString *> *_pending;
+    NSMutableDictionary<NSString *, NSNumber *> *_lastSent;
 }
 
 + (instancetype)shared {
@@ -292,10 +306,51 @@ static NSMutableArray *PVRPMutableList(id raw) {
     return [m isKindOfClass:NSMutableArray.class] ? m : [NSMutableArray array];
 }
 
+- (BOOL)enabled { return [PVRPPrefs() boolForKey:PVKeywordReplyKeyEnabled]; }
+
+- (NSArray<NSString *> *)recentLog {
+    @synchronized (self) { return [_log copy] ?: @[]; }
+}
+
+- (void)note:(NSString *)line {
+    PVLog(@"kwreply: %@", line);
+    NSString *stamp = [NSDateFormatter localizedStringFromDate:[NSDate date] dateStyle:NSDateFormatterNoStyle timeStyle:NSDateFormatterShortStyle];
+    NSString *entry = [NSString stringWithFormat:@"%@  %@", stamp, line];
+    @synchronized (self) {
+        if (!_log) _log = [NSMutableArray array];
+        [_log insertObject:entry atIndex:0];
+        if (_log.count > 50) [_log removeLastObject];
+    }
+}
+
+- (void)forgetCooldowns {
+    @synchronized (self) {
+        [_pending removeAllObjects];
+        [_lastSent removeAllObjects];
+    }
+}
+
+- (NSString *)menuSummary {
+    NSUInteger active = self.activeRuleCount;
+    if (self.enabled) {
+        return [NSString stringWithFormat:@"Đang bật · %lu luật", (unsigned long)active];
+    }
+    return active ? [NSString stringWithFormat:@"%lu luật", (unsigned long)active] : nil;
+}
+
 - (void)load {
     if (_loaded) return;
     _loaded = YES;
-    [PVRPPrefs() registerDefaults:@{ PVReplyKeyKeywordOnly: @NO }];
+    _log = [NSMutableArray array];
+    _handled = [NSMutableOrderedSet orderedSet];
+    _pending = [NSMutableSet set];
+    _lastSent = [NSMutableDictionary dictionary];
+    [PVRPPrefs() registerDefaults:@{
+        PVKeywordReplyKeyEnabled:        @NO,
+        PVKeywordReplyKeyOnlyBackground: @NO,
+        PVKeywordReplyKeyCooldownSec:    @15,
+        PVKeywordReplyKeyDelaySec:       @2,
+    }];
 
     NSFileManager *fm = NSFileManager.defaultManager;
     BOOL hasT = [fm fileExistsAtPath:self.templatesURL.path];
@@ -314,17 +369,14 @@ static NSMutableArray *PVRPMutableList(id raw) {
     _templates = PVRPMutableList(tObj);
     _rules = PVRPMutableList(rObj);
 
-    // Chuyển đổi 1 lần từ danh sách luật cũ (PVReplyKeyRules) sang bộ Mẫu + Luật mới.
+    // Khởi tạo dữ liệu mẫu ban đầu nếu chưa có tệp lưu.
     if (!hasT && !hasR) {
-        NSArray *legacy = [PVRPPrefs() arrayForKey:PVReplyKeyRules];
-        if (!legacy.count) {
-            legacy = @[
-                @{ @"keywords": @"giá, bao nhiêu, bn, báo giá", @"text": @"Chào {tên}, bạn gửi giúp mình ảnh hoặc mã sản phẩm, mình kiểm tra giá rồi báo bạn ngay nhé." },
-                @{ @"keywords": @"ship, phí giao, vận chuyển", @"text": @"Bạn cho mình xin địa chỉ nhận hàng để mình báo phí giao nhé." },
-                @{ @"keywords": @"còn hàng, còn không, còn size, còn màu", @"text": @"Bạn cho mình xin mẫu, màu và size cần mua để mình kiểm tra hàng nhé." },
-            ];
-        }
-        for (NSDictionary *old in legacy) {
+        NSArray *seeds = @[
+            @{ @"keywords": @"giá, bao nhiêu, bn, báo giá", @"text": @"Chào {tên}, bạn gửi giúp mình ảnh hoặc mã sản phẩm, mình kiểm tra giá rồi báo bạn ngay nhé." },
+            @{ @"keywords": @"ship, phí giao, vận chuyển", @"text": @"Bạn cho mình xin địa chỉ nhận hàng để mình báo phí giao nhé." },
+            @{ @"keywords": @"còn hàng, còn không, còn size, còn màu", @"text": @"Bạn cho mình xin mẫu, màu và size cần mua để mình kiểm tra hàng nhé." },
+        ];
+        for (NSDictionary *old in seeds) {
             NSString *kw = [old[@"keywords"] isKindOfClass:NSString.class] ? old[@"keywords"] : @"";
             NSString *txt = [old[@"text"] isKindOfClass:NSString.class] ? old[@"text"] : @"";
             if (!kw.length || !txt.length) continue;
@@ -537,24 +589,19 @@ static NSMutableArray *PVRPMutableList(id raw) {
     if (bestRule) {
         NSDictionary *tmpl = [self templateWithId:bestRule[@"templateId"]];
         NSString *label = [NSString stringWithFormat:@"%@ (khớp \"%@\")", tmpl[@"title"] ?: @"Mẫu", bestKw ?: @""];
-        return [self planForTemplate:tmpl label:label senderName:senderName];
+        NSMutableDictionary *plan = [[self planForTemplate:tmpl label:label senderName:senderName] mutableCopy];
+        if (plan) {
+            plan[@"ruleId"] = bestRule[@"id"] ?: @"";
+            return plan;
+        }
     }
 
-    if ([PVRPPrefs() boolForKey:PVReplyKeyKeywordOnly]) return nil;
-
-    NSString *away = [PVRPPrefs() stringForKey:PVReplyKeyAway];
-    if (!away.length) return nil;
-    return @{
-        @"sig": @"away",
-        @"label": @"Tin vắng mặt mặc định",
-        @"text": [PVBook.shared fill:away name:senderName],
-        @"attachments": @[],
-    };
+    return nil;
 }
 
 - (NSString *)previewForText:(NSString *)text {
     NSDictionary *plan = [self matchPlanForText:text senderName:@"Khách"];
-    if (!plan) return @"Không gửi (đang bật \"Chỉ trả lời khi khớp từ khoá\").";
+    if (!plan) return @"Không khớp từ khoá nào — bot sẽ giữ im lặng (không trả lời).";
     NSMutableString *out = [NSMutableString stringWithFormat:@"[%@]", plan[@"label"]];
     NSString *body = plan[@"text"];
     if (body.length) [out appendFormat:@"\n\n%@", body];
@@ -566,6 +613,93 @@ static NSMutableArray *PVRPMutableList(id raw) {
         }
     }
     return out;
+}
+
+- (BOOL)handleIncomingChat:(id)chat {
+    if (!self.enabled || !chat) return NO;
+
+    NSString *thread = PVRPGet(chat, @"threadId");
+    NSString *from = PVRPGet(chat, @"fuid");
+    if ([thread isKindOfClass:NSNumber.class]) thread = [(NSNumber *)thread stringValue];
+    if ([from isKindOfClass:NSNumber.class]) from = [(NSNumber *)from stringValue];
+
+    // Chỉ xử lý tin nhắn riêng 1-1; bỏ qua tuyệt đối nhóm và tin của chính mình.
+    BOOL group = [PVRPGet(chat, @"isGroup") boolValue];
+    if (group) return NO;
+    if (![thread isKindOfClass:NSString.class] || ![from isKindOfClass:NSString.class] || ![thread isEqualToString:from]) return NO;
+    if (from.length < 3 || [from hasPrefix:@"-"]) return NO;
+
+    double ts = [PVRPGet(chat, @"ts") doubleValue];
+    double secs = ts > 1e12 ? ts / 1000.0 : ts;
+    if (secs > 0 && NSDate.date.timeIntervalSince1970 - secs > 300) return NO;
+
+    long long gid = [PVRPGet(chat, @"globalId") longLongValue];
+    long long cid = [PVRPGet(chat, @"clientId") longLongValue];
+    NSString *text = PVRPGet(chat, @"message");
+    if (![text isKindOfClass:NSString.class]) text = @"";
+
+    NSString *mkey = (gid || cid)
+        ? [NSString stringWithFormat:@"%@|%lld|%lld", thread, gid, cid]
+        : [NSString stringWithFormat:@"%@|%@|%lu", thread, PVRPGet(chat, @"ts"), (unsigned long)text.hash];
+
+    @synchronized (self) {
+        if ([_handled containsObject:mkey]) return NO;
+        [_handled addObject:mkey];
+        if (_handled.count > 300) [_handled removeObjectAtIndex:0];
+    }
+
+    NSString *who = PVRPGet(chat, @"displayname");
+    if (![who isKindOfClass:NSString.class] || !who.length) who = from;
+
+    if ([PVRPPrefs() boolForKey:PVKeywordReplyKeyOnlyBackground] &&
+        UIApplication.sharedApplication.applicationState == UIApplicationStateActive) {
+        [self note:[NSString stringWithFormat:@"bỏ qua %@: đang mở Zalo (chỉ chạy nền)", who]];
+        return NO;
+    }
+
+    NSDictionary *plan = [self matchPlanForText:text senderName:who];
+    if (!plan) return NO; // Không khớp từ khoá -> nhường cho Tin vắng mặt (nếu bật)
+
+    NSString *ruleId = [plan[@"ruleId"] isKindOfClass:NSString.class] ? plan[@"ruleId"] : @"";
+    NSString *rkey = [NSString stringWithFormat:@"%@|%@", thread, ruleId.length ? ruleId : (plan[@"sig"] ?: @"")];
+    double cooldownSec = MAX(0.0, [PVRPPrefs() doubleForKey:PVKeywordReplyKeyCooldownSec]);
+    double now = NSDate.date.timeIntervalSince1970;
+
+    @synchronized (self) {
+        if ([_pending containsObject:rkey]) {
+            [self note:[NSString stringWithFormat:@"bỏ qua %@: đang chờ gửi %@", who, plan[@"label"] ?: @""]];
+            return YES;
+        }
+        double prev = [_lastSent[rkey] doubleValue];
+        if (cooldownSec > 0 && prev > 0 && now - prev < cooldownSec) {
+            [self note:[NSString stringWithFormat:@"bỏ qua lặp nhanh: %@ (%@)", who, plan[@"label"] ?: @""]];
+            return YES;
+        }
+        [_pending addObject:rkey];
+    }
+
+    NSString *generation = [PVRPPrefs() stringForKey:kPVKRCancelledKey] ?: @"";
+    double delaySec = [PVRPPrefs() doubleForKey:PVKeywordReplyKeyDelaySec];
+    if (delaySec <= 0) delaySec = 0.5;
+
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delaySec * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        @synchronized (self) { [self->_pending removeObject:rkey]; }
+        if (!self.enabled) return;
+        NSString *curGen = [PVRPPrefs() stringForKey:kPVKRCancelledKey] ?: @"";
+        if (![generation isEqualToString:curGen]) return;
+        if ([PVRPPrefs() boolForKey:PVKeywordReplyKeyOnlyBackground] &&
+            UIApplication.sharedApplication.applicationState == UIApplicationStateActive) {
+            [self note:[NSString stringWithFormat:@"không gửi %@: bạn đang mở Zalo", who]];
+            return;
+        }
+        @synchronized (self) {
+            self->_lastSent[rkey] = @(NSDate.date.timeIntervalSince1970);
+        }
+        [self note:[NSString stringWithFormat:@"trả lời %@ → %@", who, plan[@"label"] ?: @""]];
+        [self sendPlan:plan toThread:thread completion:nil];
+    });
+
+    return YES;
 }
 
 #pragma mark - Sending sequentially (1-1 ONLY)
@@ -610,7 +744,7 @@ static NSMutableArray *PVRPMutableList(id raw) {
                [parts componentsJoinedByString:@", "],
                failed ? [NSString stringWithFormat:@" (lỗi %lu)", (unsigned long)failed] : @""]
             : [NSString stringWithFormat:@"Không gửi được (%lu lỗi)", (unsigned long)failed];
-        [PVAutoReply.shared note:[NSString stringWithFormat:@"  %@", summary]];
+        [self note:[NSString stringWithFormat:@"  %@", summary]];
         if (completion) completion(sentOK > 0, summary);
         return;
     }
@@ -651,7 +785,7 @@ static NSMutableArray *PVRPMutableList(id raw) {
     }
 
     if (ok) { sentOK++; [parts addObject:tag]; }
-    else    { failed++; [PVAutoReply.shared note:[NSString stringWithFormat:@"  lỗi gửi %@", tag]]; }
+    else    { failed++; [self note:[NSString stringWithFormat:@"  lỗi gửi %@", tag]]; }
 
     if (idx + 1 < steps.count) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kSendStepDelay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -667,24 +801,22 @@ static NSMutableArray *PVRPMutableList(id raw) {
 #pragma mark - Helpers for UI
 
 static void PVRPAskEnable(UIViewController *from, void (^done)(BOOL on)) {
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Bật tự trả lời tin nhắn riêng?"
-        message:@"Chỉ trả lời chat 1-1, không can thiệp trong nhóm. Tài khoản cá nhân tự động gửi tin là trái điều khoản của Zalo và có thể bị hạn chế. Zalo cần chạy nền và sẽ hao pin hơn."
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Bật Auto trả lời từ khoá?"
+        message:@"Tính năng độc lập với Tin nhắn vắng mặt: chỉ gửi mẫu khi tin nhắn riêng (1-1) khớp từ khoá, tuyệt đối không can thiệp trong nhóm. Tự động gửi tin trên tài khoản cá nhân là trái điều khoản của Zalo và có thể bị hạn chế."
         preferredStyle:UIAlertControllerStyleAlert];
-    void (^turnOn)(BOOL) = ^(BOOL always) {
-        [PVRPPrefs() setBool:YES forKey:PVReplyKeyEnabled];
-        [PVRPPrefs() setBool:always forKey:PVReplyKeyAlways];
-        [PVAutoReply.shared forgetReplied];
-        done(YES);
-    };
-    [a addAction:[UIAlertAction actionWithTitle:@"Chỉ khi tôi không mở Zalo" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { turnOn(NO); }]];
-    [a addAction:[UIAlertAction actionWithTitle:@"Mọi lúc, cả khi đang mở Zalo" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { turnOn(YES); }]];
     [a addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:^(UIAlertAction *x) { done(NO); }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Bật" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        [PVRPPrefs() setBool:YES forKey:PVKeywordReplyKeyEnabled];
+        [PVAutoReplyPlus.shared forgetCooldowns];
+        done(YES);
+    }]];
     [from presentViewController:a animated:YES completion:nil];
 }
 
 static void PVRPStopReply(void) {
-    [PVRPPrefs() setBool:NO forKey:PVReplyKeyEnabled];
-    [PVRPPrefs() setObject:NSUUID.UUID.UUIDString forKey:@"pvar.cancelled"];
+    [PVRPPrefs() setBool:NO forKey:PVKeywordReplyKeyEnabled];
+    [PVRPPrefs() setObject:NSUUID.UUID.UUIDString forKey:kPVKRCancelledKey];
+    [PVAutoReplyPlus.shared forgetCooldowns];
 }
 
 static UITableViewCell *PVRPCell(UITableViewCellStyle style) {
@@ -1261,11 +1393,24 @@ static void PVRPPromptText(UIViewController *vc, NSString *title, NSString *valu
 
 @implementation PVAutoReplyPlusController
 
+static NSString *PVRPCooldownText(NSInteger sec) {
+    if (sec <= 0) return @"Không chờ";
+    if (sec < 60) return [NSString stringWithFormat:@"%ld giây", (long)sec];
+    if (sec < 3600) return [NSString stringWithFormat:@"%ld phút", (long)(sec / 60)];
+    return [NSString stringWithFormat:@"%ld giờ", (long)(sec / 3600)];
+}
+
+static NSString *PVRPDelayText(NSInteger sec) {
+    if (sec <= 1) return @"Nhanh (1 giây)";
+    if (sec >= 5) return @"Chậm (5 giây)";
+    return @"Tự nhiên (2 giây)";
+}
+
 - (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"Tự trả lời (1-1)";
+    self.title = @"Auto từ khoá (1-1)";
     self.view.tintColor = PVBizOrange();
 }
 
@@ -1277,20 +1422,20 @@ static void PVRPPromptText(UIViewController *vc, NSString *title, NSString *valu
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 5; }
 
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s {
-    if (s == 0) return 6;
+    if (s == 0) return 4;
     if (s == 1) return 1;
     if (s == 2) return (NSInteger)PVAutoReplyPlus.shared.rules.count + 1;
     if (s == 3) return 2;
-    return MAX(1, (NSInteger)PVAutoReply.shared.recentLog.count);
+    return MAX(1, (NSInteger)PVAutoReplyPlus.shared.recentLog.count);
 }
 
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s {
-    return @[ @"Cài đặt (chỉ tin nhắn riêng)", @"Mẫu tin nhắn", @"Luật trả lời theo từ khoá", @"Thử nghiệm", @"Hoạt động gần đây" ][s];
+    return @[ @"Cài đặt (chỉ tin nhắn riêng 1-1)", @"Bộ mẫu tin nhắn", @"Luật trả lời theo từ khoá", @"Thử nghiệm", @"Hoạt động gần đây" ][s];
 }
 
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
-    if (s == 0) return @"Chỉ tự trả lời chat riêng 1-1, tuyệt đối không can thiệp trong nhóm. Đừng vuốt tắt Zalo trong đa nhiệm để tự trả lời nền hoạt động.";
-    if (s == 1) return @"Soạn sẵn mẫu gồm chữ, ảnh, video hoặc tệp (PDF, Word, ZIP…) rồi gắn cho các luật từ khoá bên dưới.";
+    if (s == 0) return @"Hoạt động độc lập với Tin nhắn vắng mặt: chỉ gửi khi tin nhắn riêng 1-1 khớp từ khoá, không gửi trong nhóm và không bị giới hạn giờ làm việc.";
+    if (s == 1) return @"Soạn sẵn mẫu gồm chữ (hỗ trợ {tên}), ảnh, video hoặc tệp (PDF, Word, ZIP…) rồi gắn cho các luật từ khoá bên dưới.";
     if (s == 2) return @"Ưu tiên: Khớp chính xác → Bắt đầu bằng → Chứa từ khoá dài nhất. Vuốt sang trái để xoá nhanh.";
     return nil;
 }
@@ -1303,45 +1448,30 @@ static void PVRPPromptText(UIViewController *vc, NSString *title, NSString *valu
     if (ip.section == 0) {
         if (ip.row == 0) {
             UISwitch *sw = [UISwitch new]; sw.onTintColor = PVBizOrange();
-            sw.on = [d boolForKey:PVReplyKeyEnabled];
+            sw.on = [d boolForKey:PVKeywordReplyKeyEnabled];
             [sw addTarget:self action:@selector(toggleEnabled:) forControlEvents:UIControlEventValueChanged];
             c.accessoryView = sw; c.selectionStyle = UITableViewCellSelectionStyleNone;
-            c.textLabel.text = @"Tự trả lời tin nhắn riêng";
-            c.imageView.image = PVTile(@"arrowshape.turn.up.left.fill");
+            c.textLabel.text = @"Bật Auto trả lời từ khoá";
+            c.imageView.image = PVTile(@"text.bubble.fill");
         } else if (ip.row == 1) {
             UISwitch *sw = [UISwitch new]; sw.onTintColor = PVBizOrange();
-            sw.on = [d boolForKey:PVReplyKeyAlways];
-            [sw addTarget:self action:@selector(toggleAlways:) forControlEvents:UIControlEventValueChanged];
+            sw.on = [d boolForKey:PVKeywordReplyKeyOnlyBackground];
+            [sw addTarget:self action:@selector(toggleOnlyBackground:) forControlEvents:UIControlEventValueChanged];
             c.accessoryView = sw; c.selectionStyle = UITableViewCellSelectionStyleNone;
-            c.textLabel.text = @"Trả lời cả khi đang mở Zalo";
-            c.detailTextLabel.text = @"Bật để thử ngay hoặc để máy tự trả lời mọi lúc";
-            c.imageView.image = PVTile(@"bolt.fill");
+            c.textLabel.text = @"Chỉ trả lời khi Zalo chạy nền";
+            c.detailTextLabel.text = @"Tắt: trả lời mọi lúc 24/7 · Bật: tạm dừng khi đang mở Zalo";
+            c.imageView.image = PVTile(@"moon.fill");
         } else if (ip.row == 2) {
-            UISwitch *sw = [UISwitch new]; sw.onTintColor = PVBizOrange();
-            sw.on = [d boolForKey:PVReplyKeyKeywordOnly];
-            [sw addTarget:self action:@selector(toggleKeywordOnly:) forControlEvents:UIControlEventValueChanged];
-            c.accessoryView = sw; c.selectionStyle = UITableViewCellSelectionStyleNone;
-            c.textLabel.text = @"Chỉ trả lời khi khớp từ khoá";
-            c.detailTextLabel.text = @"Bật: bỏ qua tin không khớp, không gửi tin vắng mặt";
-            c.imageView.image = PVTile(@"line.3.horizontal.decrease.circle.fill");
-        } else if (ip.row == 3) {
-            c.textLabel.text = @"Tin vắng mặt mặc định";
-            c.detailTextLabel.text = [d boolForKey:PVReplyKeyKeywordOnly]
-                ? @"Đang tắt (chỉ trả lời theo từ khoá)"
-                : ([d stringForKey:PVReplyKeyAway] ?: @"");
-            c.imageView.image = PVTile(@"text.bubble.fill");
-            c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-        } else if (ip.row == 4) {
-            NSInteger m = [d integerForKey:PVReplyKeyCooldown];
-            c.textLabel.text = @"Mỗi người chỉ trả lời 1 lần trong";
-            c.detailTextLabel.text = m <= 0 ? @"Không chờ (mỗi tin đều trả lời)"
-                : (m >= 60 ? [NSString stringWithFormat:@"%ld giờ", (long)m / 60] : [NSString stringWithFormat:@"%ld phút", (long)m]);
+            NSInteger sec = [d integerForKey:PVKeywordReplyKeyCooldownSec];
+            c.textLabel.text = @"Chống lặp cùng 1 từ khoá";
+            c.detailTextLabel.text = [NSString stringWithFormat:@"%@ · hỏi từ khoá khác vẫn trả lời ngay", PVRPCooldownText(sec)];
             c.imageView.image = PVTile(@"timer");
             c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         } else {
-            c.textLabel.text = @"Giờ làm việc";
-            c.detailTextLabel.text = PVBizHoursSummary();
-            c.imageView.image = PVTile(@"clock.fill");
+            NSInteger delay = [d integerForKey:PVKeywordReplyKeyDelaySec];
+            c.textLabel.text = @"Độ trễ trước khi gửi";
+            c.detailTextLabel.text = PVRPDelayText(delay);
+            c.imageView.image = PVTile(@"bolt.fill");
             c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         }
     } else if (ip.section == 1) {
@@ -1381,7 +1511,7 @@ static void PVRPPromptText(UIViewController *vc, NSString *title, NSString *valu
             : (PVChat.isGroup ? @"Đang mở nhóm — chỉ gửi thử chat 1-1" : @"Mở một chat 1-1 trước rồi quay lại đây");
         c.imageView.image = PVTile(@"paperplane.fill");
     } else {
-        NSArray *log = PVAutoReply.shared.recentLog;
+        NSArray *log = store.recentLog;
         c.textLabel.font = [UIFont systemFontOfSize:14];
         c.textLabel.text = log.count ? log[ip.row] : @"Chưa có hoạt động";
         c.selectionStyle = UITableViewCellSelectionStyleNone;
@@ -1394,14 +1524,8 @@ static void PVRPPromptText(UIViewController *vc, NSString *title, NSString *valu
     PVRPAskEnable(self, ^(BOOL on) { [sw setOn:on animated:YES]; [self.tableView reloadData]; });
 }
 
-- (void)toggleAlways:(UISwitch *)sw {
-    [PVRPPrefs() setBool:sw.on forKey:PVReplyKeyAlways];
-    if (sw.on) [PVAutoReply.shared forgetReplied];
-}
-
-- (void)toggleKeywordOnly:(UISwitch *)sw {
-    [PVRPPrefs() setBool:sw.on forKey:PVReplyKeyKeywordOnly];
-    [self.tableView reloadData];
+- (void)toggleOnlyBackground:(UISwitch *)sw {
+    [PVRPPrefs() setBool:sw.on forKey:PVKeywordReplyKeyOnlyBackground];
 }
 
 - (BOOL)tableView:(UITableView *)t canEditRowAtIndexPath:(NSIndexPath *)ip {
@@ -1421,26 +1545,28 @@ static void PVRPPromptText(UIViewController *vc, NSString *title, NSString *valu
     NSUserDefaults *d = PVRPPrefs();
     PVAutoReplyPlus *store = PVAutoReplyPlus.shared;
 
-    if (ip.section == 0 && ip.row == 3) {
-        PVRPPromptText(self, @"Tin vắng mặt mặc định", [d stringForKey:PVReplyKeyAway] ?: @"", @"Nội dung", ^(NSString *s) {
-            if (s.length) { [d setObject:s forKey:PVReplyKeyAway]; [self.tableView reloadData]; }
-        });
-    } else if (ip.section == 0 && ip.row == 4) {
-        UIAlertController *s = [UIAlertController alertControllerWithTitle:@"Khoảng chờ cho mỗi người" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
-        for (NSNumber *m in @[ @0, @5, @30, @60, @120, @360, @1440 ]) {
-            NSString *label = m.integerValue <= 0 ? @"Không chờ"
-                : (m.integerValue >= 60 ? [NSString stringWithFormat:@"%ld giờ", (long)m.integerValue / 60]
-                                        : [NSString stringWithFormat:@"%ld phút", (long)m.integerValue]);
-            [s addAction:[UIAlertAction actionWithTitle:label style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
-                [d setInteger:m.integerValue forKey:PVReplyKeyCooldown];
+    if (ip.section == 0 && ip.row == 2) {
+        UIAlertController *s = [UIAlertController alertControllerWithTitle:@"Chống lặp cùng 1 từ khoá" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+        for (NSNumber *sec in @[ @0, @15, @60, @300, @1800, @7200 ]) {
+            [s addAction:[UIAlertAction actionWithTitle:PVRPCooldownText(sec.integerValue) style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+                [d setInteger:sec.integerValue forKey:PVKeywordReplyKeyCooldownSec];
                 [self.tableView reloadData];
             }]];
         }
         [s addAction:[UIAlertAction actionWithTitle:@"Đóng" style:UIAlertActionStyleCancel handler:nil]];
         s.popoverPresentationController.sourceView = [t cellForRowAtIndexPath:ip];
         [self presentViewController:s animated:YES completion:nil];
-    } else if (ip.section == 0 && ip.row == 5) {
-        [self.navigationController pushViewController:[PVBizPlus hoursController] animated:YES];
+    } else if (ip.section == 0 && ip.row == 3) {
+        UIAlertController *s = [UIAlertController alertControllerWithTitle:@"Độ trễ trước khi gửi" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+        for (NSNumber *sec in @[ @1, @2, @5 ]) {
+            [s addAction:[UIAlertAction actionWithTitle:PVRPDelayText(sec.integerValue) style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+                [d setInteger:sec.integerValue forKey:PVKeywordReplyKeyDelaySec];
+                [self.tableView reloadData];
+            }]];
+        }
+        [s addAction:[UIAlertAction actionWithTitle:@"Đóng" style:UIAlertActionStyleCancel handler:nil]];
+        s.popoverPresentationController.sourceView = [t cellForRowAtIndexPath:ip];
+        [self presentViewController:s animated:YES completion:nil];
     } else if (ip.section == 1) {
         [self.navigationController pushViewController:[PVReplyTemplatesController new] animated:YES];
     } else if (ip.section == 2) {

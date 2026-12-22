@@ -110,7 +110,7 @@ static NSString *PVFold(NSString *s) {
 - (BOOL)notifies { return [NSUserDefaults.standardUserDefaults boolForKey:PVNotifyKeyBackground]; }
 /// Zalo has to stay alive in the background for auto-reply or for local banners.
 /// Token registration alone does not confirm VNG APNs delivery to a re-signed IPA.
-- (BOOL)keepAlive { return self.enabled || self.notifies; }
+- (BOOL)keepAlive { return self.enabled || self.notifies || PVAutoReplyPlus.shared.enabled; }
 - (BOOL)always { return [NSUserDefaults.standardUserDefaults boolForKey:PVReplyKeyAlways]; }
 - (BOOL)shouldStayQuiet { return UIApplication.sharedApplication.applicationState == UIApplicationStateActive && !self.always; }
 - (NSArray<NSString *> *)recentLog { return [_log copy]; }
@@ -541,7 +541,18 @@ static BOOL PVIsGenericPushBody(NSString *body) { return PVIsGenericNotice(body)
 #pragma mark - Replying
 
 - (NSString *)replyForText:(NSString *)text {
-    return [PVAutoReplyPlus.shared previewForText:text];
+    NSString *msg = PVFold([text substringToIndex:MIN(text.length, (NSUInteger)4096)]);
+    NSString *best = nil; NSUInteger bestLen = 0;
+    for (NSDictionary *rule in [NSUserDefaults.standardUserDefaults arrayForKey:PVReplyKeyRules]) {
+        NSString *reply = rule[@"text"];
+        if (![reply isKindOfClass:NSString.class] || !reply.length) continue;
+        for (NSString *k in [rule[@"keywords"] componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@",;\n"]]) {
+            NSString *key = PVFold(k);
+            if (key.length <= 2) continue;
+            if ([msg containsString:key] && key.length > bestLen) { best = reply; bestLen = key.length; }
+        }
+    }
+    return best ?: [NSUserDefaults.standardUserDefaults stringForKey:PVReplyKeyAway];
 }
 
 // Push notifications are tied to VNG's signing, so a re-signed Zalo gets none.
@@ -644,6 +655,7 @@ static BOOL PVZaloMuted(NSString *thread, BOOL group, id chat) {
 
 - (void)incomingChat:(id)chat {
     [self bannerFor:chat];
+    if ([PVAutoReplyPlus.shared handleIncomingChat:chat]) return;
     NSString *generation = [NSUserDefaults.standardUserDefaults stringForKey:@"pvar.cancelled"] ?: @"";
     if (!self.enabled || !chat) return;
     NSString *thread = PVGet(chat, @"threadId");
@@ -687,8 +699,8 @@ static BOOL PVZaloMuted(NSString *thread, BOOL group, id chat) {
         double prev = [last[thread] doubleValue];
         if (prev > 0 && [NSDate date].timeIntervalSince1970 - prev < cooldown) { [self note:@"  bỏ qua: đã trả lời người này gần đây"]; return; }
         if (PVBizInWorkingHours()) { [self note:@"  bỏ qua: đang trong giờ làm việc"]; return; }
-        NSDictionary *plan = [PVAutoReplyPlus.shared matchPlanForText:text senderName:who];
-        if (!plan) { [self note:@"  bỏ qua: không khớp từ khoá"]; return; }
+        NSString *reply = [self replyForText:text];
+        if (!reply.length) return;
         [self->_pending addObject:thread];
         // Answer after a short, human pause.
         double delay = 4.0 + arc4random_uniform(4000) / 1000.0;
@@ -696,22 +708,18 @@ static BOOL PVZaloMuted(NSString *thread, BOOL group, id chat) {
             [self->_pending removeObject:thread];
             NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
             if (!self.enabled || ![generation isEqual:([defaults stringForKey:@"pvar.cancelled"] ?: @"")]) return;
-            NSDictionary *fresh = [PVAutoReplyPlus.shared matchPlanForText:text senderName:who];
-            if (!fresh || ![fresh[@"sig"] isEqual:plan[@"sig"]]) return;
+            if (![reply isEqual:[self replyForText:text]]) return;
             double latest = [[defaults dictionaryForKey:kLastReplied][thread] doubleValue];
             if (latest > 0 && NSDate.date.timeIntervalSince1970 - latest < [defaults doubleForKey:PVReplyKeyCooldown] * 60.0) return;
             if ([self shouldStayQuiet]) { [self note:@"  không gửi: bạn đang mở Zalo"]; return; }
             if (PVBizInWorkingHours()) return;
-            NSString *name = PVGet(chat, @"displayname");
-            NSString *label = [name isKindOfClass:NSString.class] && name.length ? name : thread;
-            [self note:[NSString stringWithFormat:@"trả lời %@ (%@)", label, fresh[@"label"] ?: @""]];
-            [PVAutoReplyPlus.shared sendPlan:fresh toThread:thread completion:^(BOOL ok, NSString *summary) {
-                if (ok) {
-                    NSMutableDictionary *current = [[defaults dictionaryForKey:kLastReplied] mutableCopy] ?: [NSMutableDictionary dictionary];
-                    current[thread] = @(NSDate.date.timeIntervalSince1970);
-                    [defaults setObject:current forKey:kLastReplied];
-                }
-            }];
+            if ([self send:reply to:thread]) {
+                NSMutableDictionary *current = [[defaults dictionaryForKey:kLastReplied] mutableCopy] ?: [NSMutableDictionary dictionary];
+                current[thread] = @(NSDate.date.timeIntervalSince1970);
+                [defaults setObject:current forKey:kLastReplied];
+                NSString *name = PVGet(chat, @"displayname");
+                [self note:[NSString stringWithFormat:@"đã trả lời %@", [name isKindOfClass:NSString.class] && name.length ? name : thread]];
+            }
         });
     });
 }
