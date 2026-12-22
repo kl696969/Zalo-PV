@@ -1,0 +1,53 @@
+name: Custom Build
+on:
+  push:
+    branches: [custom]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build-ios:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v4
+        with:
+          path: |
+            build/iphoneos/lib
+            build/iphoneos/include
+          key: pv-local-ios-7.1.6-1
+      - name: Build static FFmpeg (no network)
+        run: bash AlbumTests/media.sh iphoneos
+      - uses: actions/checkout@v4
+        with:
+          repository: theos/theos
+          ref: bdd2cd1d2fb7b749d43e4bd97df2e36fa2343bdd
+          submodules: recursive
+          persist-credentials: false
+          path: build/theos
+      - name: Build ZaloPV.dylib and ZaloPVCompat.dylib
+        run: |
+          make -C ZaloTweak -j3 THEOS="$PWD/build/theos" FINALPACKAGE=1 TARGET_CODESIGN=/usr/bin/codesign TARGET_CODESIGN_FLAGS="--force --sign - --timestamp=none"
+          make -C ZaloCompat -j3 THEOS="$PWD/build/theos" FINALPACKAGE=1 TARGET_CODESIGN=/usr/bin/codesign TARGET_CODESIGN_FLAGS="--force --sign - --timestamp=none"
+          cp ZaloTweak/.theos/obj/ZaloPV.dylib build/
+          cp ZaloCompat/.theos/obj/ZaloPVCompat.dylib build/
+          cd build
+          codesign --verify --strict ZaloPV.dylib
+          codesign --verify --strict ZaloPVCompat.dylib
+          lipo ZaloPV.dylib -verify_arch arm64
+          lipo ZaloPVCompat.dylib -verify_arch arm64
+          otool -L ZaloPV.dylib
+          otool -L ZaloPVCompat.dylib
+          shasum -a 256 ZaloPV.dylib ZaloPVCompat.dylib > component.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zalo-pv-custom-arm64
+          path: |
+            build/ZaloPV.dylib
+            build/ZaloPVCompat.dylib
+            build/component.sha256
+          retention-days: 14
+          if-no-files-found: error
