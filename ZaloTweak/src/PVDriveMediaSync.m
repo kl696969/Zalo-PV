@@ -71,7 +71,6 @@ typedef void (^PVGDriveCompletion)(id resultObj, id ticket, NSError *error);
 - (void)setMimeType:(NSString *)mimeType;
 - (NSDictionary *)properties;
 - (void)setProperties:(NSDictionary *)properties;
-- (long long)size;
 
 // CDBGDriveBackupDetailViewController
 - (id)photoItem;
@@ -116,13 +115,22 @@ typedef void (^PVGDriveCompletion)(id resultObj, id ticket, NSError *error);
 @property (nonatomic, copy) NSString *kind;      // @"v" | @"f" | @"a"
 @property (nonatomic, copy) NSString *cloudName;
 @property (nonatomic, copy) NSString *mimeType;
-@property (nonatomic, assign) unsigned long long size;
+@property (nonatomic, assign) unsigned long long fileSize;
 @end
 
 @implementation PVDriveScanItem
 @end
 
 #pragma mark - Safe Helpers
+
+static long long PVDriveRemoteFileSize(id obj) {
+    if (!obj || ![obj respondsToSelector:@selector(size)]) return 0;
+    @try {
+        return ((long long (*)(id, SEL))objc_msgSend)(obj, @selector(size));
+    } @catch (NSException *e) {
+        return 0;
+    }
+}
 
 static NSString *PVDriveDocumentsDir(void) {
     NSArray<NSString *> *paths = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
@@ -183,7 +191,9 @@ static NSString *PVDriveValidatedRelPathFromCloudName(NSString *cloudName, NSStr
     NSString *enc = [rest substringFromIndex:sep.location + 1];
     NSString *rel = PVDriveBase64URLDecode(enc);
     if (!rel.length) return nil;
-    if ([rel hasPrefix:@"/"] || [rel hasPrefix:@"\\"] || [rel containsString:@"\\"] || [rel containsString:@"\0"]) return nil;
+    if ([rel hasPrefix:@"/"] || [rel hasPrefix:@"\\"] || [rel containsString:@"\\"]) return nil;
+    NSData *relData = [rel dataUsingEncoding:NSUTF8StringEncoding];
+    if (!relData.length || memchr(relData.bytes, '\0', relData.length) != NULL) return nil;
     NSArray<NSString *> *parts = [rel componentsSeparatedByString:@"/"];
     if (!parts.count) return nil;
     for (NSString *p in parts) {
@@ -609,8 +619,8 @@ static BOOL PVDriveHookInstance(const char *className, SEL sel, id (^makeBlock)(
                     if (!existing) {
                         byName[n] = f;
                     } else {
-                        long long s1 = 0, s2 = 0;
-                        @try { s1 = [existing size]; s2 = [f size]; } @catch (NSException *e) {}
+                        long long s1 = PVDriveRemoteFileSize(existing);
+                        long long s2 = PVDriveRemoteFileSize(f);
                         if (s2 > s1) byName[n] = f;
                     }
                 }
@@ -699,7 +709,7 @@ static BOOL PVDriveHookInstance(const char *className, SEL sel, id (^makeBlock)(
         it.kind = kind;
         it.cloudName = cloudName;
         it.mimeType = PVDriveMimeTypeForExt(fn.pathExtension);
-        it.size = sz;
+        it.fileSize = sz;
         [items addObject:it];
     };
 
@@ -832,9 +842,8 @@ static BOOL PVDriveHookInstance(const char *className, SEL sel, id (^makeBlock)(
             for (PVDriveScanItem *it in localItems) {
                 id remote = byName[it.cloudName];
                 if (remote) {
-                    long long rSize = 0;
-                    @try { rSize = [remote size]; } @catch (NSException *e) {}
-                    if (rSize > 0 && (unsigned long long)rSize == it.size) {
+                    long long rSize = PVDriveRemoteFileSize(remote);
+                    if (rSize > 0 && (unsigned long long)rSize == it.fileSize) {
                         skipped++;
                         continue;
                     }
@@ -987,8 +996,7 @@ static BOOL PVDriveHookInstance(const char *className, SEL sel, id (^makeBlock)(
                 continue;
             }
             NSString *finalPath = [docsDir stringByAppendingPathComponent:relPath].stringByStandardizingPath;
-            long long rSize = 0;
-            @try { rSize = [f size]; } @catch (NSException *e) {}
+            long long rSize = PVDriveRemoteFileSize(f);
             if ([fm fileExistsAtPath:finalPath]) {
                 NSDictionary *attrs = [fm attributesOfItemAtPath:finalPath error:nil];
                 unsigned long long lSize = [attrs fileSize];
