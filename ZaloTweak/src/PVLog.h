@@ -11,3 +11,5 @@
 /// Appends a line to Documents/PVCallRecords/pvzalo.log (and NSLog).
 FOUNDATION_EXPORT void PVLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1, 2);
 FOUNDATION_EXPORT NSURL *PVLogFile(void);
+/// Everything logged that can still be read, oldest first.
+FOUNDATION_EXPORT NSString *PVLogText(void);

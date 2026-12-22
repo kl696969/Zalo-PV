@@ -8,6 +8,8 @@
 // version. See the LICENSE file at the root of this repository.
 
 #import "PVLog.h"
+#include <fcntl.h>
+#include <unistd.h>
 
 NSURL *PVLogFile(void) {
     NSURL *docs = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
@@ -15,6 +17,8 @@ NSURL *PVLogFile(void) {
     [NSFileManager.defaultManager createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:nil];
     return [dir URLByAppendingPathComponent:@"pvzalo.log"];
 }
+
+static NSURL *PVOldLogFile(void) { return [PVLogFile().URLByDeletingLastPathComponent URLByAppendingPathComponent:@"pvzalo-cu.log"]; }
 
 void PVLog(NSString *fmt, ...) {
     va_list ap; va_start(ap, fmt);
@@ -27,11 +31,32 @@ void PVLog(NSString *fmt, ...) {
     dispatch_async(q, ^{
         NSURL *log = PVLogFile();
         NSDictionary *attrs = [NSFileManager.defaultManager attributesOfItemAtPath:log.path error:nil];
-        if ([attrs fileSize] > 2 * 1024 * 1024) [NSFileManager.defaultManager removeItemAtURL:log error:nil];
-        NSFileHandle *h = [NSFileHandle fileHandleForWritingAtPath:log.path];
-        if (!h) { [stamped writeToURL:log atomically:NO encoding:NSUTF8StringEncoding error:nil]; return; }
-        [h seekToEndOfFile];
-        [h writeData:[stamped dataUsingEncoding:NSUTF8StringEncoding]];
-        [h closeFile];
+        // Full: the last stretch stays readable beside the new one. It used to be thrown
+        // away, and a log sent right after that had nothing in it.
+        if ([attrs fileSize] > 1024 * 1024) rename(log.fileSystemRepresentation, PVOldLogFile().fileSystemRepresentation);
+        NSData *bytes = [stamped dataUsingEncoding:NSUTF8StringEncoding];
+        int fd = open(log.fileSystemRepresentation, O_WRONLY | O_CREAT | O_APPEND, 0644);
+        if (fd < 0) return;
+        (void)write(fd, bytes.bytes, bytes.length);
+        close(fd);
     });
+}
+
+// Line by line: when the app is ended in the middle of a write, that one line is
+// damaged. Read in one piece, it made the whole log unreadable.
+static void readInto(NSURL *file, NSMutableString *out) {
+    NSData *all = [NSData dataWithContentsOfURL:file options:NSDataReadingMappedIfSafe error:nil];
+    const char *p = all.bytes, *end = p + all.length;
+    while (p && p < end) {
+        const char *stop = memchr(p, '\n', (size_t)(end - p)) ?: end;
+        NSString *line = [[NSString alloc] initWithBytes:p length:(NSUInteger)(stop - p) encoding:NSUTF8StringEncoding];
+        if (line.length) { [out appendString:line]; [out appendString:@"\n"]; }
+        p = stop + 1;
+    }
+}
+NSString *PVLogText(void) {
+    NSMutableString *out = [NSMutableString string];
+    readInto(PVOldLogFile(), out);
+    readInto(PVLogFile(), out);
+    return out;
 }

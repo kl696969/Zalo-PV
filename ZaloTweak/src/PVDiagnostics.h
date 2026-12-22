@@ -14,6 +14,18 @@ static BOOL PVCompatLineOK(NSString *body) {
     return body.length < 160 && [re firstMatchInString:body options:0 range:NSMakeRange(0, body.length)] != nil;
 }
 
+static NSString *const PVCallLine =
+    @"^(callguard: (call stuck main=[0-9]{1,4} s queue=[0-9]{1,4} s|call goes on again|(main|t[0-9]{1,3})[A-Za-z0-9_.+:$<>\\[\\]() ,~*&?-]+)"
+    @"|call: (coming|placing|answer|answered in [0-9]{1,6} ms|end|ended in [0-9]{1,6} ms|audio on|audio off|connected|over|engine=(main|queue|other))( rec=[01])?( app=[0-2])?"
+    @"|call ended: mic parts [0-9]{1,4} \\(dropped [0-9]{1,12}\\), remote parts [0-9]{1,4} \\(dropped [0-9]{1,12}\\)"
+    @"|recording (incoming|outgoing) call \\(unit seen: [01]\\)"
+    @"|recording shorter than 1 s, discarded|nothing captured, no file saved|saved recording \\([0-9]{1,6} s\\)|ready, auto-record (on|off)"
+    @"|stream [01]: (part [0-9]{1,4} at [0-9]{1,6} Hz|cannot create AAC part \\(-?[0-9]{1,12}\\) at [0-9]{1,6} Hz|client format refused \\(-?[0-9]{1,12}\\)|write failed \\(-?[0-9]{1,12}\\)))$";
+static NSString *const PVVoiceLine =
+    @"^voice: (converted (part=[0-9]{1,2}/[0-9]{1,2} )?sec=[0-9]{1,4} bytes=[0-9]{1,10}|queued|cancelled|sent again|upload path used"
+    @"|asking on=[A-Za-z0-9_.()]{1,90}|lighter copy sec=[0-9]{1,4} bytes=[0-9]{1,10} placed=[01]|failed step=(item|send|again|closed)"
+    @"|upload failed error=[A-Za-z0-9_.:/< -]{1,160}|message sent=[01] error=[A-Za-z0-9_.:/< -]{1,160})$";
+
 // The exported snapshot is an allowlist, never an excerpt of the live log.
 static NSString *PVPublicDiagnostics(NSString *raw) {
     NSMutableString *safe = [NSMutableString string];
@@ -93,9 +105,14 @@ static NSString *PVPublicDiagnostics(NSString *raw) {
         else if ([body isEqualToString:@"ui: mirror ready"]) event = body;
         // Call sounds: whether iOS rings with the chosen song, and how late one started.
         else if ([body hasPrefix:@"style: system ring="] || [body hasPrefix:@"style: ready "] || [body hasPrefix:@"style: sound started after "]) event = body;
-        // Voice from a file: steps, seconds and sizes only.
-        else if ([body hasPrefix:@"voice: "] && body.length < 80 &&
-                 [body rangeOfString:@"^voice: (converted sec=[0-9]{1,4} bytes=[0-9]{1,10}|queued|upload path used|failed step=(item|send))$"
+        // A call: its steps, and what a frozen one stands in. Names of code only; older
+        // lines that carry the caller's name do not have this shape.
+        else if (([body hasPrefix:@"call"] || [body hasPrefix:@"recording "] || [body hasPrefix:@"stream "] || [body hasPrefix:@"saved recording"] ||
+                  [body hasPrefix:@"nothing captured"] || [body hasPrefix:@"ready, auto-record "]) && body.length < 3000 &&
+                 [body rangeOfString:PVCallLine options:NSRegularExpressionSearch].location != NSNotFound) event = body;
+        // Voice from a file: steps, seconds, sizes and Zalo's error codes only.
+        else if ([body hasPrefix:@"voice: "] && body.length < 200 &&
+                 [body rangeOfString:PVVoiceLine
                              options:NSRegularExpressionSearch].location != NSNotFound) event = body;
         // Compat layer (Zalo's extensions): only these exact shapes, counts and flags.
         else if (PVCompatLineOK(body)) event = body;

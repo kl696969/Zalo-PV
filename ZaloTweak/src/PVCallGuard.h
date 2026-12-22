@@ -18,3 +18,5 @@ FOUNDATION_EXPORT void PVCallComing(void);
 FOUNDATION_EXPORT void PVCallListed(void);
 /// YES while a call rings or goes on, and in the seconds before iOS lists it.
 FOUNDATION_EXPORT BOOL PVCallNear(void);
+/// One line in the log for a step of a call: no name, no number.
+FOUNDATION_EXPORT void PVCallStep(NSString *step);

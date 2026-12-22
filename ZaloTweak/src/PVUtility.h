@@ -30,3 +30,5 @@ FOUNDATION_EXPORT void PVUChooseMessageSound(UIViewController *from, void (^done
 
 /// Notification counts and field names only, never names or text.
 FOUNDATION_EXPORT NSString *PVUNoticeReport(void);
+FOUNDATION_EXPORT void PVUNoticeAwake(BOOL awake);
+FOUNDATION_EXPORT void PVUNoticeDone(long long gid);

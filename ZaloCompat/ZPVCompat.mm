@@ -130,10 +130,22 @@ static NSString *ZCMsgIDFromRequest(UNNotificationRequest *request) {
 	return request.identifier.length ? request.identifier : nil;
 }
 
-static BOOL ZCIsGenericText(NSString *body) {
-	NSString *t = [body.lowercaseString stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-	return !t.length || [t isEqualToString:@"bạn có tin nhắn mới"] || [t isEqualToString:@"tin nhắn mới"] ||
-	       [t isEqualToString:@"new message"] || [t isEqualToString:@"you have a new message"];
+static BOOL ZCIsGenericText(NSString *body) { return PVIsGenericNotice(body); }
+
+// What the app itself has already dealt with while it is kept awake in the background:
+// { awake: time, done: { message id: time } }.
+static NSDictionary *ZCAppNotices(void) {
+	NSURL *group = getAppGroupPathIfExists();
+	NSDictionary *d = group ? [NSDictionary dictionaryWithContentsOfURL:[group URLByAppendingPathComponent:@"zalopv-shown.plist"]] : nil;
+	return [d isKindOfClass:NSDictionary.class] ? d : @{};
+}
+static BOOL ZCAppAwake(void) {
+	double age = NSDate.date.timeIntervalSince1970 - [ZCAppNotices()[@"awake"] doubleValue];
+	return age >= -2 && age < 12;
+}
+static BOOL ZCAppDealtWith(long long gid) {
+	NSDictionary *done = ZCAppNotices()[@"done"];
+	return [done isKindOfClass:NSDictionary.class] && done[[NSString stringWithFormat:@"%lld", gid]] != nil;
 }
 
 // Switches set in the app ("Tiện ích thêm"); all off when the file is missing.
@@ -303,17 +315,27 @@ static long long ZCGlobalID(id service) {
 		});
 		long long gid = ZCGlobalID(service);
 		ZCRecordPush(gid, finalOut.title, finalOut.body, generic, [opts[@"keepText"] boolValue]);
+		void (^deliver)(BOOL) = ^(BOOL merged) {
+		UNNotificationContent *give = finalOut;
 		// Promotions: dropped when iOS lets this build do that, otherwise
 		// delivered silently and removed right after.
-		BOOL quiet = [opts[@"quietPromo"] boolValue] && PVIsPromoTitle(finalOut.title);
+		// The same goes for a notice without words about a message the app has shown.
+		BOOL quiet = merged || ([opts[@"quietPromo"] boolValue] && PVIsPromoTitle(give.title));
 		BOOL drop = quiet && ZCCanFilter();
 		NSURL *group = getAppGroupPathIfExists();
-		BOOL ownSound = !quiet && [opts[@"msgSound"] boolValue] && finalOut.sound && gid > 0 &&
+		if (generic && gid > 0 && !merged) {   // so the app can still pair the two later
+			UNMutableNotificationContent *marked = [give mutableCopy];
+			NSMutableDictionary *info = [marked.userInfo mutableCopy] ?: [NSMutableDictionary dictionary];
+			info[@"pvgid"] = [NSString stringWithFormat:@"%lld", gid];
+			marked.userInfo = info;
+			give = marked;
+		}
+		BOOL ownSound = !quiet && [opts[@"msgSound"] boolValue] && give.sound && gid > 0 &&
 		    [NSFileManager.defaultManager fileExistsAtPath:[group URLByAppendingPathComponent:@"Library/Sounds/zpv-msg.caf"].path];
 		if (drop) {
-			finalOut = [UNNotificationContent new];
+			give = [UNNotificationContent new];
 		} else if (quiet || ownSound) {
-			UNMutableNotificationContent *copy = [finalOut mutableCopy];
+			UNMutableNotificationContent *copy = [give mutableCopy];
 			if (quiet) {
 				copy.sound = nil;
 				copy.badge = nil;
@@ -321,10 +343,11 @@ static long long ZCGlobalID(id service) {
 			} else {
 				copy.sound = [UNNotificationSound soundNamed:@"zpv-msg.caf"];
 			}
-			finalOut = copy;
+			give = copy;
 		}
 		ZCUpdateStatus(^(NSMutableDictionary *d) {
 			if (gid > 0) d[@"nseGid"] = @([d[@"nseGid"] unsignedLongValue] + 1);
+			if (merged) d[@"nseMerged"] = @([d[@"nseMerged"] unsignedLongValue] + 1);
 			if (generic) d[@"nseGeneric"] = @([d[@"nseGeneric"] unsignedLongValue] + 1);
 			d[@"nseCanFilter"] = @(ZCCanFilter());
 			if (drop) d[@"nseDropped"] = @([d[@"nseDropped"] unsignedLongValue] + 1);
@@ -335,7 +358,19 @@ static long long ZCGlobalID(id service) {
 		            : (changed ? @"decrypted / rewritten by Zalo" : @"unchanged"),
 		      generic);
 		if (quiet && !drop) ZCRemoveAfterDelivery(request.identifier);
-		if (handler) handler(finalOut);
+		if (handler) handler(give);
+		};
+		// Zalo is kept awake and fetches the message over its own connection: give it a
+		// moment to show the real words, then this one is not needed.
+		if (generic && gid > 0 && -start.timeIntervalSinceNow < 15 && ZCAppAwake()) {
+			dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+				BOOL dealt = NO;
+				for (int i = 0; i < 14 && !(dealt = ZCAppDealtWith(gid)); i++) usleep(250000);
+				deliver(dealt);
+			});
+			return;
+		}
+		deliver(NO);
 	}];
 }
 - (void)zpv_serviceExtensionTimeWillExpire {

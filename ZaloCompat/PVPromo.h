@@ -15,3 +15,16 @@ static inline BOOL PVIsPromoTitle(NSString *title) {
 	else return NO;
 	return [@[ @"style", @"sticker", @"stickers", @"business", @"cloud" ] containsObject:t];
 }
+
+// What Zalo's server writes when the words of a push are locked and only Zalo's own
+// extension could open them: "Bạn có tin nhắn mới", "Bạn có thông báo mới". Matched whole,
+// so a real short message ("Bạn có rảnh không?") is never taken for one.
+static inline BOOL PVIsGenericNotice(NSString *body) {
+	NSString *t = [body stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+	if (!t.length) return YES;
+	if (t.length > 60) return NO;
+	return [t.precomposedStringWithCanonicalMapping rangeOfString:
+	    @"^((bạn )?(có|nhận được|vừa nhận được) )?((\\d+|một) )?(tin nhắn|thông báo) mới( từ zalo)?[.!…]?$"
+	    @"|^(you have )?((a|\\d+) )?new (message|notification)s?[.!…]?$"
+	    options:NSRegularExpressionSearch | NSCaseInsensitiveSearch].location != NSNotFound;
+}

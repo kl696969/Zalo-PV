@@ -188,6 +188,7 @@ static double PVSeconds(uint64_t machDelta) {
 
 - (void)callObserver:(CXCallObserver *)observer callChanged:(CXCall *)call {
     PVCallListed();
+    if (call.hasEnded) PVCallStep(@"over"); else if (call.hasConnected) PVCallStep(@"connected");
     PVStyleCallsChanged(observer,call);
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
     if (call.hasEnded) {
