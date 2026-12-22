@@ -37,6 +37,7 @@
 #import "PVAccounts.h"
 #import "PVUtility.h"
 #import "PVMedia.h"
+#import "PVDriveMediaSync.h"
 #import "PVLog.h"
 #import "PVStyle.h"
 #import <AVFoundation/AVFoundation.h>
@@ -1894,6 +1895,7 @@ static int PVIgnoringTouches(void) { return UIApplication.sharedApplication.isIg
     [PVAutoReply.shared start];
     [PVAntiRecall.shared start];
     [PVMedia.shared start];
+    [PVDriveMediaSync.shared start];
     [PVBizPlus registerDefaults];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_BACKGROUND, 0), ^{ PVPruneImports(); });
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil
