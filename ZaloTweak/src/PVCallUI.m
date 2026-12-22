@@ -660,7 +660,7 @@ static NSString *PVCount(NSUInteger n, NSString *unit) { return n ? [NSString st
     ] footer:nil]];
     [all addObject:[PVMenuSection title:@"Tin nhắn và cuộc gọi" style:PVMenuRows items:@[
         go(@"Tin đã bị thu hồi", @"tray.full.fill", PVToneOrange, PVCount(PVAntiRecall.shared.records.count, @"tin"), ^{ return [PVAntiRecall archiveController]; }),
-        go(@"Auto trả lời theo từ khoá", @"text.bubble.fill", PVToneOrange, [PVAutoReplyPlus.shared menuSummary], ^UIViewController *{ return [PVAutoReplyPlus controller]; }),
+        go(@"Auto trả lời", @"text.bubble.fill", PVToneOrange, [PVAutoReplyPlus.shared menuSummary], ^UIViewController *{ return [PVAutoReplyPlus controller]; }),
         go(@"Tự trả lời khi vắng", @"arrowshape.turn.up.left.fill", PVToneBlue, nil, ^UIViewController *{ return [PVAutoReplyController new]; }),
         go(@"Dịch tin nhắn", @"character.bubble.fill", PVToneTeal, nil, ^{ return PVTranslateController(); }),
         go(@"Bản ghi âm cuộc gọi", @"waveform", PVToneRed, nil, ^UIViewController *{ return [PVRecordsController new]; }),

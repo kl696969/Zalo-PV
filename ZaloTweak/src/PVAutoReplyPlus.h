@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// PVAutoReplyPlus — Auto trả lời tin nhắn riêng (1-1) theo mẫu từ khoá (đơn giản, độc lập với Tin nhắn vắng mặt),
-// gồm đúng 5 mục: Bật/tắt, Khung giờ hoạt động, Delay lặp lại mỗi từ khoá, Độ trễ, Mẫu từ khoá (chữ + ảnh/video/tệp).
+// PVAutoReplyPlus — Auto trả lời tin nhắn theo mẫu từ khoá (hỗ trợ cả 1-1 và tuỳ chọn trả lời trong nhóm).
 #import <UIKit/UIKit.h>
 
 FOUNDATION_EXPORT NSString *const PVKeywordReplyKeyEnabled;     // BOOL, default NO
+FOUNDATION_EXPORT NSString *const PVKeywordReplyKeyAllowGroup;  // BOOL, default NO (mặc định chỉ trả lời 1-1)
 FOUNDATION_EXPORT NSString *const PVKeywordReplyKeyCooldownSec; // NSInteger, default 15 giây / cặp (người, mẫu)
 FOUNDATION_EXPORT NSString *const PVKeywordReplyKeyDelaySec;    // NSInteger, -1 = ngẫu nhiên 1-5s, hoặc 1/2/5 giây
 FOUNDATION_EXPORT NSString *const PVKeywordReplyKeyHoursOn;     // BOOL, default NO (tắt = trả lời 24/7)
@@ -15,6 +15,7 @@ FOUNDATION_EXPORT NSString *const PVKeywordReplyKeyHoursDays;   // NSArray<NSNum
 + (instancetype)shared;
 
 @property (nonatomic, readonly) BOOL enabled;
+@property (nonatomic, readonly) BOOL replyInGroups;
 @property (nonatomic, readonly) NSArray<NSString *> *recentLog;
 
 /// Tắt Auto trả lời từ khoá và huỷ các tin đang chờ gửi.
@@ -27,9 +28,14 @@ FOUNDATION_EXPORT NSString *const PVKeywordReplyKeyHoursDays;   // NSArray<NSNum
 /// Khớp tin nhắn đến (1-1) với danh sách mẫu từ khoá đang bật.
 - (NSDictionary *)matchPlanForText:(NSString *)text senderName:(NSString *)senderName;
 
-/// Gửi lần lượt text -> ảnh -> video -> file tới hội thoại 1-1 (KHÔNG gửi nhóm).
+/// Gửi lần lượt text -> ảnh -> video -> file tới hội thoại (mặc định 1-1, hỗ trợ nhóm khi group=YES).
 - (void)sendPlan:(NSDictionary *)plan
         toThread:(NSString *)thread
+      completion:(void (^)(BOOL ok, NSString *summary))completion;
+
+- (void)sendPlan:(NSDictionary *)plan
+        toThread:(NSString *)thread
+           group:(BOOL)group
       completion:(void (^)(BOOL ok, NSString *summary))completion;
 
 /// Chuỗi mô tả ngắn cho chức năng "Thử khớp một tin nhắn".
