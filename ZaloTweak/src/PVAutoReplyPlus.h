@@ -8,9 +8,6 @@ FOUNDATION_EXPORT NSString *const PVReplyKeyKeywordOnly;   // BOOL, default NO: 
 @interface PVAutoReplyPlus : NSObject
 + (instancetype)shared;
 
-/// Màn hình quản lý đầy đủ (Cài đặt, Mẫu tin nhắn, Luật từ khoá, Kiểm tra & Nhật ký).
-+ (UIViewController *)controller;
-
 /// Khớp tin nhắn đến (1-1) với bộ luật từ khoá đang bật.
 /// Trả về nil nếu không gửi (ví dụ đang bật chế độ chỉ trả lời khi khớp từ khoá).
 /// Plan dict: { sig, label, text, attachments: [ {id,kind,name,relPath,assetId,size} ] }.
@@ -27,4 +24,9 @@ FOUNDATION_EXPORT NSString *const PVReplyKeyKeywordOnly;   // BOOL, default NO: 
 /// Số lượng luật đang bật / tổng số mẫu (để hiển thị phụ đề ngoài menu).
 - (NSUInteger)templateCount;
 - (NSUInteger)activeRuleCount;
+@end
+
+@interface PVAutoReplyPlus (UI)
+/// Màn hình quản lý đầy đủ (Cài đặt, Mẫu tin nhắn, Luật từ khoá, Kiểm tra & Nhật ký).
++ (UIViewController *)controller;
 @end
