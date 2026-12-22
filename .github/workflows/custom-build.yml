@@ -42,6 +42,38 @@ jobs:
           otool -L ZaloPV.dylib
           otool -L ZaloPVCompat.dylib
           shasum -a 256 ZaloPV.dylib ZaloPVCompat.dylib > component.sha256
+      - name: Package Zalo-PV-custom.ipa (macOS Info-ZIP)
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 "https://github.com/iOSVNNews/Zalo-PV/releases/download/v3.34/Zalo-PV-3.34.ipa" -o build/base.ipa
+          echo "9c63abd54d412dc628ed207546a970e1dc4905240a2f79d1a97b43518ba53cf8  build/base.ipa" | shasum -a 256 -c -
+          rm -rf build/ipa_work && mkdir -p build/ipa_work
+          unzip -q build/base.ipa -d build/ipa_work
+          cd build/ipa_work
+          cp ../ZaloPV.dylib Payload/Zalo.app/Frameworks/ZaloPV.dylib
+          cp ../ZaloPVCompat.dylib Payload/Zalo.app/Frameworks/ZaloPVCompat.dylib
+          python3 -I - Payload/Zalo.app/Info.plist <<'PYEOF'
+          import plistlib, sys
+          p = sys.argv[1]
+          with open(p, 'rb') as f: d = plistlib.load(f)
+          d['CFBundleDisplayName'] = 'Zalỏ'
+          with open(p, 'wb') as f: plistlib.dump(d, f, fmt=plistlib.FMT_BINARY)
+          PYEOF
+          chmod -R u+rwX,go+rX Payload
+          chmod 755 Payload/Zalo.app/Zalo Payload/Zalo.app/Frameworks/*.dylib
+          for plist in Payload/Zalo.app/PlugIns/*.appex/Info.plist Payload/Zalo.app/Frameworks/*.framework/Info.plist; do
+            [ -f "$plist" ] || continue
+            exe=$(python3 -c "import plistlib,sys; print(plistlib.load(open(sys.argv[1],'rb')).get('CFBundleExecutable',''))" "$plist")
+            if [ -n "$exe" ] && [ -f "$(dirname "$plist")/$exe" ]; then
+              chmod 755 "$(dirname "$plist")/$exe"
+            fi
+          done
+          zip -qry -X ../Zalo-PV-custom.ipa Payload
+          cd ..
+          rm -rf ipa_work base.ipa
+          unzip -tq Zalo-PV-custom.ipa
+          shasum -a 256 Zalo-PV-custom.ipa > Zalo-PV-custom.ipa.sha256
+          ls -lh ZaloPV.dylib ZaloPVCompat.dylib Zalo-PV-custom.ipa
       - uses: actions/upload-artifact@v4
         with:
           name: zalo-pv-custom-arm64
@@ -49,5 +81,7 @@ jobs:
             build/ZaloPV.dylib
             build/ZaloPVCompat.dylib
             build/component.sha256
+            build/Zalo-PV-custom.ipa
+            build/Zalo-PV-custom.ipa.sha256
           retention-days: 14
           if-no-files-found: error
