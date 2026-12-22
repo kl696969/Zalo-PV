@@ -24,13 +24,14 @@
 #import <objc/runtime.h>
 
 NSString *const PVKeywordReplyKeyEnabled     = @"pvarp.enabled";
-NSString *const PVKeywordReplyKeyExclusive   = @"pvarp.exclusive";
 NSString *const PVKeywordReplyKeyCooldownSec = @"pvarp.cooldownSec";
 NSString *const PVKeywordReplyKeyDelaySec    = @"pvarp.delaySec";
 NSString *const PVKeywordReplyKeyHoursOn     = @"pvarp.hours.on";
 NSString *const PVKeywordReplyKeyHoursStart  = @"pvarp.hours.start";
 NSString *const PVKeywordReplyKeyHoursEnd    = @"pvarp.hours.end";
 NSString *const PVKeywordReplyKeyHoursDays   = @"pvarp.hours.days";
+
+static const NSInteger kPVDelayRandom1to5 = -1;
 
 static NSString *const kPVKRCancelledKey = @"pvarp.cancelled";
 static NSString *const kItemsFile        = @"reply-items.json";
@@ -72,6 +73,7 @@ static NSString *PVRPCooldownText(NSInteger sec) {
 }
 
 static NSString *PVRPDelayText(NSInteger sec) {
+    if (sec < 0) return @"Ngẫu nhiên (1–5 giây)";
     if (sec <= 1) return @"1 giây";
     if (sec >= 5) return @"5 giây";
     return @"2 giây";
@@ -315,11 +317,6 @@ static BOOL PVRPSendPHAsset(NSString *assetId, NSString *thread) {
 
 - (BOOL)enabled { return [PVRPPrefs() boolForKey:PVKeywordReplyKeyEnabled]; }
 
-- (BOOL)exclusiveWithAway {
-    id v = [PVRPPrefs() objectForKey:PVKeywordReplyKeyExclusive];
-    return v ? [v boolValue] : YES;
-}
-
 - (void)disableKeywordReply {
     [PVRPPrefs() setBool:NO forKey:PVKeywordReplyKeyEnabled];
     [PVRPPrefs() setObject:NSUUID.UUID.UUIDString forKey:kPVKRCancelledKey];
@@ -424,7 +421,6 @@ static BOOL PVRPSendPHAsset(NSString *assetId, NSString *thread) {
 
     [PVRPPrefs() registerDefaults:@{
         PVKeywordReplyKeyEnabled:     @NO,
-        PVKeywordReplyKeyExclusive:   @YES,
         PVKeywordReplyKeyCooldownSec: @15,
         PVKeywordReplyKeyDelaySec:    @2,
         PVKeywordReplyKeyHoursOn:     @NO,
@@ -708,11 +704,11 @@ static BOOL PVRPSendPHAsset(NSString *assetId, NSString *thread) {
 - (BOOL)handleIncomingChat:(id)chat {
     if (!self.enabled || !chat) return NO;
 
-    // Chốt an toàn runtime: nếu tuỳ chọn không bật đồng thời đang bật mà cả hai cùng YES.
-    if (self.exclusiveWithAway && [PVRPPrefs() boolForKey:PVReplyKeyEnabled]) {
+    // Chốt an toàn runtime: không bao giờ chạy đồng thời với Tin nhắn vắng mặt.
+    if ([PVRPPrefs() boolForKey:PVReplyKeyEnabled]) {
         [PVRPPrefs() setBool:NO forKey:PVReplyKeyEnabled];
         [PVRPPrefs() setObject:NSUUID.UUID.UUIDString forKey:@"pvar.cancelled"];
-        [self note:@"đã tự tắt Tin nhắn vắng mặt (không bật đồng thời)"];
+        [self note:@"đã tự tắt Tin nhắn vắng mặt (không chạy đồng thời)"];
     }
 
     NSString *thread = PVRPGet(chat, @"threadId");
@@ -785,8 +781,10 @@ static BOOL PVRPSendPHAsset(NSString *assetId, NSString *thread) {
     }
 
     NSString *generation = [PVRPPrefs() stringForKey:kPVKRCancelledKey] ?: @"";
-    double delaySec = [PVRPPrefs() doubleForKey:PVKeywordReplyKeyDelaySec];
-    if (delaySec <= 0) delaySec = 0.5;
+    NSInteger delayCfg = [PVRPPrefs() integerForKey:PVKeywordReplyKeyDelaySec];
+    double delaySec = (delayCfg < 0)
+        ? (1.0 + (double)arc4random_uniform(4001) / 1000.0)
+        : (delayCfg <= 0 ? 0.5 : (double)delayCfg);
 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delaySec * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         @synchronized (self) { [self->_pending removeObject:rkey]; }
@@ -904,43 +902,26 @@ static BOOL PVRPSendPHAsset(NSString *assetId, NSString *thread) {
 
 #pragma mark - UI Helpers
 
-static void PVRPDisableAway(void) {
-    [PVRPPrefs() setBool:NO forKey:PVReplyKeyEnabled];
-    [PVRPPrefs() setObject:NSUUID.UUID.UUIDString forKey:@"pvar.cancelled"];
-}
-
 static void PVRPAskEnable(UIViewController *from, void (^done)(BOOL on)) {
-    void (^showConfirm)(BOOL) = ^(BOOL turningOffAway) {
-        UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Bật Auto trả lời?"
-            message:@"Chỉ tự trả lời khi người khác nhắn riêng (1-1) khớp từ khoá, không can thiệp trong nhóm. Tự động gửi tin trên tài khoản cá nhân là trái điều khoản của Zalo và có thể bị hạn chế."
-            preferredStyle:UIAlertControllerStyleAlert];
-        [a addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:^(UIAlertAction *x) { done(NO); }]];
-        [a addAction:[UIAlertAction actionWithTitle:@"Bật" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
-            if (turningOffAway) PVRPDisableAway();
-            [PVRPPrefs() setBool:YES forKey:PVKeywordReplyKeyEnabled];
-            [PVAutoReplyPlus.shared forgetCooldowns];
-            done(YES);
-        }]];
-        [from presentViewController:a animated:YES completion:nil];
-    };
-
-    if (PVAutoReplyPlus.shared.exclusiveWithAway && [PVRPPrefs() boolForKey:PVReplyKeyEnabled]) {
-        UIAlertController *warn = [UIAlertController alertControllerWithTitle:@"Không thể bật đồng thời"
-            message:@"\"Tự trả lời khi vắng\" đang bật. Bạn muốn tắt Tin nhắn vắng mặt để bật Auto trả lời?"
+    if ([PVRPPrefs() boolForKey:PVReplyKeyEnabled]) {
+        UIAlertController *warn = [UIAlertController alertControllerWithTitle:@"Không thể bật"
+            message:@"\"Tự trả lời khi vắng\" đang bật. Hãy tắt \"Tự trả lời khi vắng\" trước rồi mới bật Auto trả lời."
             preferredStyle:UIAlertControllerStyleAlert];
         [warn addAction:[UIAlertAction actionWithTitle:@"Đóng" style:UIAlertActionStyleCancel handler:^(UIAlertAction *x) { done(NO); }]];
-        [warn addAction:[UIAlertAction actionWithTitle:@"Tắt Tin vắng mặt & Bật Auto" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
-            PVRPDisableAway();
-            [PVRPPrefs() setBool:YES forKey:PVKeywordReplyKeyEnabled];
-            [PVAutoReplyPlus.shared forgetCooldowns];
-            [PVBookUI toast:@"Đã tắt Tin nhắn vắng mặt và bật Auto trả lời"];
-            done(YES);
-        }]];
         [from presentViewController:warn animated:YES completion:nil];
         return;
     }
 
-    showConfirm(NO);
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Bật Auto trả lời?"
+        message:@"Chỉ tự trả lời khi người khác nhắn riêng (1-1) khớp từ khoá, không can thiệp trong nhóm. Tự động gửi tin trên tài khoản cá nhân là trái điều khoản của Zalo và có thể bị hạn chế."
+        preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:^(UIAlertAction *x) { done(NO); }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Bật" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        [PVRPPrefs() setBool:YES forKey:PVKeywordReplyKeyEnabled];
+        [PVAutoReplyPlus.shared forgetCooldowns];
+        done(YES);
+    }]];
+    [from presentViewController:a animated:YES completion:nil];
 }
 
 static UITableViewCell *PVRPCell(UITableViewCellStyle style) {
@@ -1424,7 +1405,7 @@ static void PVRPPromptText(UIViewController *vc, NSString *title, NSString *valu
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 3; }
 
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s {
-    if (s == 0) return 5;
+    if (s == 0) return 4;
     if (s == 1) return (NSInteger)PVAutoReplyPlus.shared.items.count + 1;
     return 1 + MAX(1, (NSInteger)PVAutoReplyPlus.shared.recentLog.count);
 }
@@ -1453,7 +1434,10 @@ static void PVRPPromptText(UIViewController *vc, NSString *title, NSString *valu
             c.accessoryView = sw;
             c.selectionStyle = UITableViewCellSelectionStyleNone;
             c.textLabel.text = @"Bật tắt";
-            c.detailTextLabel.text = store.enabled ? @"Đang bật" : @"Đang tắt";
+            BOOL awayOn = [d boolForKey:PVReplyKeyEnabled];
+            c.detailTextLabel.text = store.enabled
+                ? @"Đang bật"
+                : (awayOn ? @"Đang tắt · Tắt \"Tự trả lời khi vắng\" trước để bật" : @"Đang tắt");
             c.imageView.image = PVTile(@"power");
         } else if (ip.row == 1) {
             c.textLabel.text = @"Khung giờ hoạt động";
@@ -1466,22 +1450,14 @@ static void PVRPPromptText(UIViewController *vc, NSString *title, NSString *valu
             c.detailTextLabel.text = [NSString stringWithFormat:@"%@ · hỏi từ khoá khác vẫn trả lời ngay", PVRPCooldownText(sec)];
             c.imageView.image = PVTile(@"timer");
             c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-        } else if (ip.row == 3) {
+        } else {
             NSInteger delay = [d integerForKey:PVKeywordReplyKeyDelaySec];
             c.textLabel.text = @"Độ trễ";
-            c.detailTextLabel.text = [NSString stringWithFormat:@"Chờ %@ rồi mới gửi", PVRPDelayText(delay)];
+            c.detailTextLabel.text = delay < 0
+                ? @"Chờ ngẫu nhiên 1–5 giây rồi mới gửi"
+                : [NSString stringWithFormat:@"Chờ %@ rồi mới gửi", PVRPDelayText(delay)];
             c.imageView.image = PVTile(@"bolt.fill");
             c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-        } else {
-            UISwitch *sw = [UISwitch new];
-            sw.onTintColor = PVBizOrange();
-            sw.on = store.exclusiveWithAway;
-            [sw addTarget:self action:@selector(toggleExclusive:) forControlEvents:UIControlEventValueChanged];
-            c.accessoryView = sw;
-            c.selectionStyle = UITableViewCellSelectionStyleNone;
-            c.textLabel.text = @"Không bật cùng Tin vắng mặt";
-            c.detailTextLabel.text = @"Chặn bật đồng thời với Tự trả lời khi vắng";
-            c.imageView.image = PVTile(@"arrow.triangle.branch");
         }
     } else if (ip.section == 1) {
         if (ip.row == (NSInteger)store.items.count) {
@@ -1523,15 +1499,6 @@ static void PVRPPromptText(UIViewController *vc, NSString *title, NSString *valu
     PVRPAskEnable(self, ^(BOOL on) { [sw setOn:on animated:YES]; [self.tableView reloadData]; });
 }
 
-- (void)toggleExclusive:(UISwitch *)sw {
-    [PVRPPrefs() setBool:sw.on forKey:PVKeywordReplyKeyExclusive];
-    if (sw.on && PVAutoReplyPlus.shared.enabled && [PVRPPrefs() boolForKey:PVReplyKeyEnabled]) {
-        PVRPDisableAway();
-        [PVBookUI toast:@"Đã tự tắt Tin nhắn vắng mặt"];
-        [self.tableView reloadData];
-    }
-}
-
 - (BOOL)tableView:(UITableView *)t canEditRowAtIndexPath:(NSIndexPath *)ip {
     return ip.section == 1 && ip.row < (NSInteger)PVAutoReplyPlus.shared.items.count;
 }
@@ -1566,7 +1533,7 @@ static void PVRPPromptText(UIViewController *vc, NSString *title, NSString *valu
         [self presentViewController:s animated:YES completion:nil];
     } else if (ip.section == 0 && ip.row == 3) {
         UIAlertController *s = [UIAlertController alertControllerWithTitle:@"Độ trễ trước khi gửi" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
-        for (NSNumber *sec in @[ @1, @2, @5 ]) {
+        for (NSNumber *sec in @[ @(kPVDelayRandom1to5), @1, @2, @5 ]) {
             [s addAction:[UIAlertAction actionWithTitle:PVRPDelayText(sec.integerValue) style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
                 [d setInteger:sec.integerValue forKey:PVKeywordReplyKeyDelaySec];
                 [self.tableView reloadData];
@@ -1609,20 +1576,15 @@ static void PVRPPromptText(UIViewController *vc, NSString *title, NSString *valu
 }
 
 + (void)checkCanEnableAwayFrom:(UIViewController *)from proceed:(void (^)(BOOL canProceed))proceed {
-    if (!(PVAutoReplyPlus.shared.enabled && PVAutoReplyPlus.shared.exclusiveWithAway)) {
+    if (!PVAutoReplyPlus.shared.enabled) {
         if (proceed) proceed(YES);
         return;
     }
-    UIAlertController *warn = [UIAlertController alertControllerWithTitle:@"Không thể bật đồng thời"
-        message:@"\"Auto trả lời\" đang bật và tuỳ chọn chặn bật đồng thời đang được kích hoạt. Bạn muốn tắt Auto trả lời để bật Tin nhắn vắng mặt?"
+    UIAlertController *warn = [UIAlertController alertControllerWithTitle:@"Không thể bật"
+        message:@"\"Auto trả lời theo từ khoá\" đang bật. Hãy tắt \"Auto trả lời theo từ khoá\" trước rồi mới bật Tự trả lời khi vắng."
         preferredStyle:UIAlertControllerStyleAlert];
     [warn addAction:[UIAlertAction actionWithTitle:@"Đóng" style:UIAlertActionStyleCancel handler:^(UIAlertAction *x) {
         if (proceed) proceed(NO);
-    }]];
-    [warn addAction:[UIAlertAction actionWithTitle:@"Tắt Auto & Tiếp tục" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
-        [PVAutoReplyPlus.shared disableKeywordReply];
-        [PVBookUI toast:@"Đã tắt Auto trả lời"];
-        if (proceed) proceed(YES);
     }]];
     [from presentViewController:warn animated:YES completion:nil];
 }

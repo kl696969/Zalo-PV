@@ -4,9 +4,8 @@
 #import <UIKit/UIKit.h>
 
 FOUNDATION_EXPORT NSString *const PVKeywordReplyKeyEnabled;     // BOOL, default NO
-FOUNDATION_EXPORT NSString *const PVKeywordReplyKeyExclusive;   // BOOL, default YES (chặn bật đồng thời với Tin vắng mặt)
 FOUNDATION_EXPORT NSString *const PVKeywordReplyKeyCooldownSec; // NSInteger, default 15 giây / cặp (người, mẫu)
-FOUNDATION_EXPORT NSString *const PVKeywordReplyKeyDelaySec;    // NSInteger, default 2 giây
+FOUNDATION_EXPORT NSString *const PVKeywordReplyKeyDelaySec;    // NSInteger, -1 = ngẫu nhiên 1-5s, hoặc 1/2/5 giây
 FOUNDATION_EXPORT NSString *const PVKeywordReplyKeyHoursOn;     // BOOL, default NO (tắt = trả lời 24/7)
 FOUNDATION_EXPORT NSString *const PVKeywordReplyKeyHoursStart;  // NSInteger phút trong ngày (0..1439), default 480 (08:00)
 FOUNDATION_EXPORT NSString *const PVKeywordReplyKeyHoursEnd;    // NSInteger phút trong ngày (0..1439), default 1320 (22:00)
@@ -16,7 +15,6 @@ FOUNDATION_EXPORT NSString *const PVKeywordReplyKeyHoursDays;   // NSArray<NSNum
 + (instancetype)shared;
 
 @property (nonatomic, readonly) BOOL enabled;
-@property (nonatomic, readonly) BOOL exclusiveWithAway;
 @property (nonatomic, readonly) NSArray<NSString *> *recentLog;
 
 /// Tắt Auto trả lời từ khoá và huỷ các tin đang chờ gửi.
