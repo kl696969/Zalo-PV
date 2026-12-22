@@ -1433,7 +1433,7 @@ static void PVRPPromptText(UIViewController *vc, NSString *title, NSString *valu
             [sw addTarget:self action:@selector(toggleEnabled:) forControlEvents:UIControlEventValueChanged];
             c.accessoryView = sw;
             c.selectionStyle = UITableViewCellSelectionStyleNone;
-            c.textLabel.text = @"Bật tắt";
+            c.textLabel.text = @"Bật tự trả lời";
             BOOL awayOn = [d boolForKey:PVReplyKeyEnabled];
             c.detailTextLabel.text = store.enabled
                 ? @"Đang bật"
