@@ -110,19 +110,22 @@ static void PVStopReply(void) {
     [NSUserDefaults.standardUserDefaults setObject:NSUUID.UUID.UUIDString forKey:@"pvar.cancelled"];
 }
 static void PVAskReply(UIViewController *from, void (^done)(BOOL on)) {
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Bật tự trả lời?"
-        message:@"Tài khoản cá nhân tự động gửi tin là trái điều khoản của Zalo và có thể bị hạn chế hoặc khoá. Zalo phải chạy nền (không vuốt tắt) và sẽ hao pin hơn."
-        preferredStyle:UIAlertControllerStyleAlert];
-    void (^on)(BOOL) = ^(BOOL always) {
-        [NSUserDefaults.standardUserDefaults setBool:YES forKey:PVReplyKeyEnabled];
-        [NSUserDefaults.standardUserDefaults setBool:always forKey:PVReplyKeyAlways];
-        [PVAutoReply.shared forgetReplied];
-        done(YES);
-    };
-    [a addAction:[UIAlertAction actionWithTitle:@"Chỉ khi tôi không mở Zalo" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { on(NO); }]];
-    [a addAction:[UIAlertAction actionWithTitle:@"Mọi lúc, cả khi đang mở Zalo" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { on(YES); }]];
-    [a addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:^(UIAlertAction *x) { done(NO); }]];
-    [from presentViewController:a animated:YES completion:nil];
+    [PVAutoReplyPlus checkCanEnableAwayFrom:from proceed:^(BOOL canProceed) {
+        if (!canProceed) { done(NO); return; }
+        UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Bật tự trả lời?"
+            message:@"Tài khoản cá nhân tự động gửi tin là trái điều khoản của Zalo và có thể bị hạn chế hoặc khoá. Zalo phải chạy nền (không vuốt tắt) và sẽ hao pin hơn."
+            preferredStyle:UIAlertControllerStyleAlert];
+        void (^on)(BOOL) = ^(BOOL always) {
+            [NSUserDefaults.standardUserDefaults setBool:YES forKey:PVReplyKeyEnabled];
+            [NSUserDefaults.standardUserDefaults setBool:always forKey:PVReplyKeyAlways];
+            [PVAutoReply.shared forgetReplied];
+            done(YES);
+        };
+        [a addAction:[UIAlertAction actionWithTitle:@"Chỉ khi tôi không mở Zalo" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { on(NO); }]];
+        [a addAction:[UIAlertAction actionWithTitle:@"Mọi lúc, cả khi đang mở Zalo" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { on(YES); }]];
+        [a addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:^(UIAlertAction *x) { done(NO); }]];
+        [from presentViewController:a animated:YES completion:nil];
+    }];
 }
 
 #pragma mark - List

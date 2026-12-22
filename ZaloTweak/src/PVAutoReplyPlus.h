@@ -4,6 +4,7 @@
 #import <UIKit/UIKit.h>
 
 FOUNDATION_EXPORT NSString *const PVKeywordReplyKeyEnabled;        // BOOL, default NO
+FOUNDATION_EXPORT NSString *const PVKeywordReplyKeyExclusive;      // BOOL, default YES (chặn bật đồng thời với Tin vắng mặt)
 FOUNDATION_EXPORT NSString *const PVKeywordReplyKeyOnlyBackground; // BOOL, default NO (tắt = trả lời 24/7)
 FOUNDATION_EXPORT NSString *const PVKeywordReplyKeyCooldownSec;    // NSInteger, default 15 giây / cặp (người, luật)
 FOUNDATION_EXPORT NSString *const PVKeywordReplyKeyDelaySec;       // NSInteger, default 2 giây
@@ -12,7 +13,11 @@ FOUNDATION_EXPORT NSString *const PVKeywordReplyKeyDelaySec;       // NSInteger,
 + (instancetype)shared;
 
 @property (nonatomic, readonly) BOOL enabled;
+@property (nonatomic, readonly) BOOL exclusiveWithAway;
 @property (nonatomic, readonly) NSArray<NSString *> *recentLog;
+
+/// Tắt Auto trả lời từ khoá và huỷ các tin đang chờ gửi.
+- (void)disableKeywordReply;
 
 /// Xử lý tin nhắn đến cho tính năng Auto trả lời từ khoá (chỉ chat 1-1).
 /// Trả về YES nếu đã khớp từ khoá và tự xử lý (để Tin vắng mặt không gửi chồng lên).
@@ -46,4 +51,6 @@ FOUNDATION_EXPORT NSString *const PVKeywordReplyKeyDelaySec;       // NSInteger,
 @interface PVAutoReplyPlus (UI)
 /// Màn hình quản lý độc lập (Cài đặt từ khoá, Bộ mẫu, Luật từ khoá, Thử nghiệm & Nhật ký).
 + (UIViewController *)controller;
+/// Kiểm tra tuỳ chọn chặn bật đồng thời trước khi bật Tin nhắn vắng mặt.
++ (void)checkCanEnableAwayFrom:(UIViewController *)from proceed:(void (^)(BOOL canProceed))proceed;
 @end
