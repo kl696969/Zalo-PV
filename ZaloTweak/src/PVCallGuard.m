@@ -3,6 +3,7 @@
 #import "PVCallGuard.h"
 #import "PVLog.h"
 #import <QuartzCore/QuartzCore.h>
+#import <UIKit/UIKit.h>
 #import <objc/message.h>
 #include <stdatomic.h>
 #include <dlfcn.h>
@@ -97,6 +98,13 @@ static void writeTraces(mach_port_t mainThread) {
     }
     for (mach_msg_type_number_t i = 0; i < count; i++) mach_port_deallocate(mach_task_self(), threads[i]);
     vm_deallocate(mach_task_self(), (vm_address_t)threads, sizeof(thread_t) * count);
+}
+
+#pragma mark - The steps of a call
+
+void PVCallStep(NSString *step) {
+    PVLog(@"call: %@ rec=%d app=%ld", step, [NSUserDefaults.standardUserDefaults boolForKey:@"pvcr.enabled"],
+          NSThread.isMainThread ? (long)UIApplication.sharedApplication.applicationState : 0L);
 }
 
 #pragma mark - Watching a call

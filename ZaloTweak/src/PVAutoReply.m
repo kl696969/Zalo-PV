@@ -15,6 +15,9 @@
 #import <AVFoundation/AVFoundation.h>
 #import <CallKit/CallKit.h>
 #import "PVCallGuard.h"
+#import "PVUtility.h"
+#import "PVMedia.h"
+#import "../../ZaloCompat/PVPromo.h"
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <UserNotifications/UserNotifications.h>
@@ -180,16 +183,7 @@ extern CFTypeRef SecTaskCopyValueForEntitlement(PVSecTaskRef task, CFStringRef e
 static BOOL PVIsStub(UNNotificationContent *c) {
     NSString *body = [c.body ?: @"" stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (!c.title.length && !body.length) return YES;
-    // Only Zalo's generic placeholders, matched whole: a real short message
-    // such as "Bạn có rảnh không?" must never be taken for one.
-    static NSRegularExpression *generic;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        generic = [NSRegularExpression regularExpressionWithPattern:
-            @"^(bạn có (\\d+ )?tin nhắn mới|bạn nhận được (\\d+ )?tin nhắn mới|tin nhắn mới|you have (\\d+ )?new messages?|new message)[.!…]?$"
-            options:NSRegularExpressionCaseInsensitive error:nil];
-    });
-    return [generic firstMatchInString:body options:0 range:NSMakeRange(0, body.length)] != nil;
+    return PVIsGenericNotice(body);
 }
 static BOOL PVHasExactString(id v, NSString *s, int depth) {
     if (depth > 3 || !v) return NO;
@@ -219,17 +213,28 @@ static BOOL PVSameMessage(UNNotification *n, NSString *thread, NSString *title, 
     NSString *nt = PVTrim(n.request.content.title);
     return !title.length || !nt.length || [nt containsString:title] || [title containsString:nt] || [nb containsString:title];
 }
-+ (void)collapseFor:(NSString *)thread { [self collapseFor:thread title:nil body:nil]; }
-+ (void)collapseFor:(NSString *)thread title:(NSString *)title body:(NSString *)body {
++ (void)collapseFor:(NSString *)thread { [self collapseFor:thread title:nil body:nil gid:0]; }
++ (void)collapseFor:(NSString *)thread title:(NSString *)title body:(NSString *)body gid:(long long)gid {
     if (!thread.length) return;
+    NSString *number = gid > 0 ? [NSString stringWithFormat:@"%lld", gid] : nil;
     UNUserNotificationCenter *nc = UNUserNotificationCenter.currentNotificationCenter;
     [nc getDeliveredNotificationsWithCompletionHandler:^(NSArray<UNNotification *> *list) {
         NSMutableArray *stubs = [NSMutableArray array], *ours = [NSMutableArray array];
         BOOL nativeWithText = NO;
+        NSDate *shown = nil;   // when ours for this chat came up
+        for (UNNotification *n in list)
+            if ([n.request.identifier hasPrefix:@"pv.msg."] && PVSameChat(n, thread) && (!shown || [n.date compare:shown] == NSOrderedDescending)) shown = n.date;
         for (UNNotification *n in list) {
             NSString *ident = n.request.identifier ?: @"";
             if ([ident hasPrefix:@"pv.msg."]) { if (PVSameChat(n, thread)) [ours addObject:ident]; continue; }
             if ([ident hasPrefix:@"pv"]) continue;
+            // "Bạn có thông báo mới" names no chat. The extension writes the message's number
+            // on it; without one, the notice that came along with ours is the same message.
+            if (body.length && PVIsStub(n.request.content)) {
+                id mark = n.request.content.userInfo[@"pvgid"];
+                BOOL numbered = [mark isKindOfClass:NSString.class] && number;
+                if (numbered ? [mark isEqualToString:number] : shown && fabs([n.date timeIntervalSinceDate:shown]) < 15) { [stubs addObject:ident]; continue; }
+            }
             if (PVSameChat(n, thread) && PVIsStub(n.request.content)) [stubs addObject:ident];
             else if (PVSameMessage(n, thread, title, body) && !PVIsStub(n.request.content)) nativeWithText = YES;
         }
@@ -342,11 +347,7 @@ static void PVWrappedWillPresent(id self, SEL _cmd, UNUserNotificationCenter *ce
     PVLog(@"notify: delegate wrapped");
 }
 
-static BOOL PVIsGenericPushBody(NSString *body) {
-    NSString *t = [body.lowercaseString stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    return !t.length || [t isEqualToString:@"bạn có tin nhắn mới"] || [t isEqualToString:@"tin nhắn mới"] ||
-           [t isEqualToString:@"new message"] || [t isEqualToString:@"you have a new message"];
-}
+static BOOL PVIsGenericPushBody(NSString *body) { return PVIsGenericNotice(body); }
 
 + (void)noteNativeNotification:(id)request {
     if (![request isKindOfClass:UNNotificationRequest.class]) return;
@@ -446,6 +447,7 @@ static BOOL PVIsGenericPushBody(NSString *body) {
 
 - (BOOL)keepsSocket { return self.keepAlive; }
 - (void)becameActive {
+    PVUNoticeAwake(NO);
     [self stopSilence];
     [PVAutoReply checkPermission];
     @try {
@@ -498,6 +500,7 @@ static BOOL PVIsGenericPushBody(NSString *body) {
 - (void)startSilence { [self startSilenceAgain:NO]; }
 - (void)startSilenceAgain:(BOOL)again {
     _wantSilence = YES;
+    if (self.notifies) PVUNoticeAwake(YES);   // renewed every four seconds by the watch below
     dispatch_async(PVAudioQueue(), ^{
         if (!self->_wantSilence) return;
         if (again) [self->_silence stop];
@@ -589,7 +592,10 @@ static BOOL PVZaloMuted(NSString *thread, BOOL group, id chat) {
     double ts = [PVGet(chat, @"ts") doubleValue];
     double secs = ts > 1e12 ? ts / 1000.0 : ts;
     if (secs > 0 && NSDate.date.timeIntervalSince1970 - secs > 180) return;   // backlog
-    if (PVZaloMuted(thread, group, chat)) { PVLog(@"notify: muted chat"); return; }   // respect "Tắt thông báo"
+    long long number = [PVGet(chat, @"globalId") longLongValue];
+    // The wordless push about a message left out on purpose is left out as well.
+    if (PVZaloMuted(thread, group, chat)) { PVUNoticeDone(number); PVLog(@"notify: muted chat"); return; }   // respect "Tắt thông báo"
+    if (PVMedia.shared.blockAds && PVXPromoChat(chat)) { PVUNoticeDone(number); return; }
     NSString *mkey = [NSString stringWithFormat:@"%@|%lld|%lld", thread, [PVGet(chat, @"globalId") longLongValue], [PVGet(chat, @"clientId") longLongValue]];
     // The same message can reach us twice (first without its server id, then
     // with it): the same sender and text within 20 s is shown once.
@@ -598,7 +604,7 @@ static BOOL PVZaloMuted(NSString *thread, BOOL group, id chat) {
     @synchronized (self) {
         if ([_notified containsObject:mkey]) return;
         NSNumber *last = _recentText[tkey];
-        if (last && NSDate.date.timeIntervalSince1970 - last.doubleValue < 20) { PVLog(@"notify: same text again"); return; }
+        if (last && NSDate.date.timeIntervalSince1970 - last.doubleValue < 20) { PVUNoticeDone(number); PVLog(@"notify: same text again"); return; }
         _recentText[tkey] = @(NSDate.date.timeIntervalSince1970);
         if (_recentText.count > 200) [_recentText removeAllObjects];
         [_notified addObject:mkey];
@@ -606,7 +612,7 @@ static BOOL PVZaloMuted(NSString *thread, BOOL group, id chat) {
     }
     // A hidden chat stays hidden here too: no name, no words, or no notice at all.
     BOOL hidden = PVXHiddenChat(chat);
-    if (hidden && PVXQuietHidden()) return;
+    if (hidden && PVXQuietHidden()) { PVUNoticeDone(number); return; }
     NSString *who = hidden ? nil : PVGet(chat, @"displayname");
     if (![who isKindOfClass:NSString.class] || !who.length) who = @"Zalo";
     NSString *text = hidden ? @"Bạn có tin nhắn mới" : PVGet(chat, @"message");
@@ -634,11 +640,12 @@ static BOOL PVZaloMuted(NSString *thread, BOOL group, id chat) {
             }
             [nc addNotificationRequest:r withCompletionHandler:^(NSError *e) {
                 if (e) { PVLog(@"notify: error %ld", (long)e.code); return; }
+                PVUNoticeDone(number);
                 PVLog(@"notify: scheduled");
                 // Zalo's push can land a few seconds after ours: look again, keep one.
-                for (NSNumber *s in @[ @2, @8, @25 ])
+                for (NSNumber *s in @[ @1, @3, @8, @25 ])
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, s.longLongValue * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-                        [PVAutoReply collapseFor:thread title:title body:body];
+                        [PVAutoReply collapseFor:thread title:title body:body gid:number];
                     });
             }];
         }];

@@ -30,7 +30,7 @@
 #import "PVExtras.h"
 #import "PVUtility.h"
 
-NSString *PVVersion(void) { return @"3.35.37"; }
+NSString *PVVersion(void) { return @"3.35.39"; }
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 
@@ -687,7 +687,7 @@ static NSString *PVCount(NSUInteger n, NSString *unit) { return n ? [NSString st
     _readingLog = YES;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
         @autoreleasepool {
-            NSString *raw = [NSString stringWithContentsOfURL:PVLogFile() encoding:NSUTF8StringEncoding error:nil];
+            NSString *raw = PVLogText();
             // Zalo's extensions (notifications, sharing) log through the
             // compat layer into the shared container it maps the App Group to.
             NSURL *grp = [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:@"group.vn.com.vng.zingalo"];

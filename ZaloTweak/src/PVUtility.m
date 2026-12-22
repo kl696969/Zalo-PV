@@ -57,6 +57,34 @@ static NSDictionary *status(void) {
     NSDictionary *d = root ? [NSDictionary dictionaryWithContentsOfURL:[root URLByAppendingPathComponent:@"zalopv-nse-status.plist"]] : nil;
     return [d isKindOfClass:NSDictionary.class] ? d : @{};
 }
+// Told to the notification extension: that the app is awake behind the lock screen, and
+// which messages it has dealt with (shown, or left out on purpose).
+static void tellExtension(void (^change)(NSMutableDictionary *told)) {
+    static dispatch_queue_t q; static NSMutableDictionary *told; static dispatch_once_t once;
+    dispatch_once(&once, ^{ q = dispatch_queue_create("pv.told", DISPATCH_QUEUE_SERIAL); told = [NSMutableDictionary dictionary]; });
+    dispatch_async(q, ^{
+        NSURL *root = sharedRoot();
+        if (!root) return;
+        change(told);
+        NSData *data = [NSPropertyListSerialization dataWithPropertyList:told format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
+        [data writeToURL:[root URLByAppendingPathComponent:@"zalopv-shown.plist"]
+                 options:NSDataWritingAtomic | NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication error:nil];
+    });
+}
+void PVUNoticeAwake(BOOL awake) {
+    double now = awake ? NSDate.date.timeIntervalSince1970 : 0;
+    tellExtension(^(NSMutableDictionary *told) { told[@"awake"] = @(now); });
+}
+void PVUNoticeDone(long long gid) {
+    if (gid <= 0) return;
+    double now = NSDate.date.timeIntervalSince1970;
+    tellExtension(^(NSMutableDictionary *told) {
+        NSMutableDictionary *done = [told[@"done"] mutableCopy] ?: [NSMutableDictionary dictionary];
+        for (NSString *k in done.allKeys) if (now - [done[k] doubleValue] > 600) [done removeObjectForKey:k];
+        done[[NSString stringWithFormat:@"%lld", gid]] = @(now);
+        told[@"done"] = done;
+    });
+}
 // Texts the extension read while the app was closed, handed to Chống thu hồi.
 static void importPushed(void) {
     if (!PVAntiRecall.shared.enabled) return;
@@ -77,7 +105,7 @@ NSString *PVUNoticeReport(void) {
     NSMutableString *s = [NSMutableString stringWithString:@"\n=== Thông báo (không có tên hay nội dung) ===\n"];
     [s appendFormat:@"app group: %@\n", sharedRoot() ? @"có" : @"KHÔNG (tiện ích thông báo không đọc được dữ liệu của app)"];
     for (NSString *k in @[ @"nseLoaded", @"nseReceived", @"nseCallbacks", @"nseWithId", @"nseWithText", @"nseRewritten",
-                           @"nseGid", @"nseGeneric", @"nseEmptyFallback", @"nseTimeouts", @"nseQuieted", @"nseDropped", @"savedWithText" ])
+                           @"nseGid", @"nseGeneric", @"nseEmptyFallback", @"nseTimeouts", @"nseQuieted", @"nseDropped", @"nseMerged", @"savedWithText" ])
         [s appendFormat:@"%@: %lu\n", k, (unsigned long)[d[k] unsignedLongValue]];
     if (d[@"nseCanFilter"]) [s appendFormat:@"quyền lọc thông báo: %@\n", [d[@"nseCanFilter"] boolValue] ? @"còn" : @"không"];
     double at = [d[@"nseReceivedAt"] doubleValue];

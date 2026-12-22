@@ -159,6 +159,7 @@ static BOOL PVHiddenCall(long long thread, BOOL group, BOOL pushed) {
         return;
     }
     PVCallComing();
+    PVCallStep(@"coming");
     [PVRecorder.shared noteCall:uuid name:PVNameFromUpdate(update)];
     %orig;
 }
@@ -1727,12 +1728,32 @@ static void PVCloseWeb(UIViewController *vc, int tries) {
 }
 %end
 
+// The steps Zalo takes with iOS's call screen, with the time each one held the app. When
+// a call freezes, the log ends at the step that never came back.
+%hook ProviderDelegate
+- (void)provider:(id)provider performAnswerCallAction:(id)action {
+    CFTimeInterval began = CACurrentMediaTime();
+    PVCallStep(@"answer");
+    %orig;
+    PVCallStep([NSString stringWithFormat:@"answered in %d ms", (int)MIN(999999, (CACurrentMediaTime() - began) * 1000)]);
+}
+- (void)provider:(id)provider performEndCallAction:(id)action {
+    CFTimeInterval began = CACurrentMediaTime();
+    PVCallStep(@"end");
+    %orig;
+    PVCallStep([NSString stringWithFormat:@"ended in %d ms", (int)MIN(999999, (CACurrentMediaTime() - began) * 1000)]);
+}
+- (void)provider:(id)provider didActivateAudioSession:(id)session { PVCallStep(@"audio on"); %orig; }
+- (void)provider:(id)provider didDeactivateAudioSession:(id)session { PVCallStep(@"audio off"); %orig; }
+%end
+
 %hook CXCallController
 - (void)requestTransaction:(CXTransaction *)transaction completion:(id)completion {
     for (CXAction *a in transaction.actions) {
         if (![a isKindOfClass:CXStartCallAction.class]) continue;
         CXStartCallAction *s = (CXStartCallAction *)a;
         PVCallComing();
+        PVCallStep(@"placing");
         [PVRecorder.shared noteCall:s.callUUID name:s.contactIdentifier.length ? s.contactIdentifier : s.handle.value];
     }
     %orig;
@@ -1741,6 +1762,7 @@ static void PVCloseWeb(UIViewController *vc, int tries) {
     if ([action isKindOfClass:CXStartCallAction.class]) {
         CXStartCallAction *s = (CXStartCallAction *)action;
         PVCallComing();
+        PVCallStep(@"placing");
         [PVRecorder.shared noteCall:s.callUUID name:s.contactIdentifier.length ? s.contactIdentifier : s.handle.value];
     }
     %orig;
