@@ -13,12 +13,15 @@
 #import "PVLogo.h"
 #import "PVExtras.h"
 #import "PVBookUI.h"
+#import "PVLock.h"
+#import "PVInk.h"
 #include <math.h>
 #import "PVBook.h"
 #import "PVAutoReply.h"
 #import "PVCallUI.h"
 #import "PVShare.h"
 #import "PVVoice.h"
+#import "PVOriginal.h"
 #import "PVMenu.h"
 #import "PVBizPlus.h"
 #import <objc/runtime.h>
@@ -716,8 +719,9 @@ enum { SInfo, STags, SNote, SOrders, SAppts, SActions, SCount };
 #pragma mark - Floating button
 
 @interface PVFloatButton : UIButton
+- (void)comeForward;
 @end
-@implementation PVFloatButton { CGPoint _start; CGPoint _center; BOOL _dragging; }
+@implementation PVFloatButton { CGPoint _start; CGPoint _center; BOOL _dragging; NSTimer *_look; __weak UIView *_bar; double _searched; }
 - (instancetype)init {
     self = [super initWithFrame:CGRectMake(0, 0, 40, 40)];
     self.layer.cornerRadius = 20;
@@ -742,18 +746,66 @@ enum { SInfo, STags, SNote, SOrders, SAppts, SActions, SCount };
     if (_dragging || !sv) return;
     CGPoint to = [self spot];
     if (fabs(to.x - self.center.x) < .5 && fabs(to.y - self.center.y) < .5) return;
+    static int told;
+    if (told++ < 12) PVLog(@"ui: briefcase x=%d y=%d bar=%d of=%d", (int)to.x, (int)to.y, (int)MIN(9999, [self barTop]), (int)sv.bounds.size.height);
     if (!self.window || UIAccessibilityIsReduceMotionEnabled()) { self.center = to; return; }
     [UIView animateWithDuration:0.25 delay:0 options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction|UIViewAnimationOptionCurveEaseOut
         animations:^{ self.center = to; } completion:nil];
 }
 - (void)place { if (self.superview) self.center = [self spot]; }
+// The boards under the message field ("•••", the recorder, stickers) lift it without a word to
+// anybody, and the keyboard sometimes does. So the button looks for itself while it is shown.
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    [_look invalidate]; _look = nil;
+    if (!self.window) return;
+    __weak typeof(self) weak = self;
+    _look = [NSTimer timerWithTimeInterval:.15 repeats:YES block:^(NSTimer *t) { if (weak) { [weak placeIfNeeded]; [weak comeForward]; } else [t invalidate]; }];
+    _look.tolerance = .05;
+    [NSRunLoop.mainRunLoop addTimer:_look forMode:NSRunLoopCommonModes];
+}
+// Only when something really lies over it: two views that both want to be in front never rest.
+- (void)comeForward {
+    UIView *sv = self.superview;
+    NSUInteger mine = [sv.subviews indexOfObjectIdenticalTo:self];
+    if (!sv || mine == NSNotFound) return;
+    for (NSUInteger i = mine + 1; i < sv.subviews.count; i++) {
+        UIView *over = sv.subviews[i];
+        if (over.hidden || over.alpha < .05 || !CGRectContainsPoint(over.frame, self.center) || [NSStringFromClass(over.class) hasPrefix:@"PV"]) continue;
+        if (PVInkMay(self)) [sv bringSubviewToFront:self];
+        return;
+    }
+}
+static UIView *barIn(UIView *v, int depth, int *left) {
+    for (UIView *sub in v.subviews) {
+        if (--*left < 0) return nil;
+        if ([NSStringFromClass(sub.class) hasSuffix:@"KBChatbarView"] && !sub.hidden) return sub;
+        if (sub.hidden || depth <= 0 || [sub isKindOfClass:UITableView.class] || [sub isKindOfClass:UICollectionView.class]) continue;
+        UIView *found = barIn(sub,depth-1,left);
+        if (found) return found;
+    }
+    return nil;
+}
+// Where Zalo's whole bar begins, measured on the bar itself.
+- (CGFloat)barTop {
+    if (!_bar.window || _bar.window != self.window) {
+        double now = CACurrentMediaTime();
+        if (now - _searched < 1) return CGFLOAT_MAX;
+        _searched = now;
+        int left = 500;
+        _bar = barIn(self.window, 14, &left);
+    }
+    if (!_bar || _bar.hidden || _bar.alpha < .05 || _bar.bounds.size.height < 20) return CGFLOAT_MAX;
+    CGFloat top = CGRectGetMinY([_bar convertRect:_bar.bounds toView:self.superview]);
+    return top > 100 ? top : CGFLOAT_MAX;
+}
 - (CGPoint)spot {
     UIView *sv = self.superview;
     NSString *saved = [NSUserDefaults.standardUserDefaults stringForKey:@"pvbiz.floatpos"];
     CGPoint p = saved ? CGPointFromString(saved) : CGPointMake(1, 0.62);   // fractions of the screen
     CGRect safe = UIEdgeInsetsInsetRect(sv.bounds, sv.safeAreaInsets);
     CGFloat y = CGRectGetMinY(safe) + 28 + (CGRectGetHeight(safe) - 56) * p.y;
-    CGFloat top = PVComposerTop(self);
+    CGFloat top = MIN(PVComposerTop(self), [self barTop]);
     if (top < CGFLOAT_MAX) y = MAX(CGRectGetMinY(safe) + 80, MIN(y, top - 20 - 10));
     return CGPointMake(CGRectGetMinX(safe) + 28 + (CGRectGetWidth(safe) - 56) * p.x, y);
 }
@@ -781,8 +833,11 @@ enum { SInfo, STags, SNote, SOrders, SAppts, SActions, SCount };
     NSMutableArray<PVMenuItem *> *items = [NSMutableArray array];
     UIViewController *chat = PVChat.current;
     __weak UIViewController *open = chat;
-    if ([PVVoice canSendFrom:chat])
-        [items addObject:[PVMenuItem row:@"Gửi giọng nói" symbol:@"waveform" tone:PVTonePink value:@"video, nhạc" tap:^(UIView *from) { if (open) [PVVoice offerFrom:open]; }]];
+    if (chat)
+        [items addObject:[PVMenuItem row:@"Gửi ảnh gốc" symbol:@"photo.on.rectangle.angled" tone:PVToneBlue value:@"dạng tệp" tap:^(UIView *from) { if (open) [PVOriginal offerFrom:open]; }]];
+    if (chat)
+        [items addObject:[PVMenuItem toggle:@"Ép gửi ảnh gốc" symbol:@"photo.stack.fill" tone:PVToneBlue detail:@"Gửi thành ảnh, giữ đủ độ phân giải"
+            isOn:^BOOL { return PVOriginal.fullPhotos; } flip:^(BOOL on) { PVOriginal.fullPhotos = on; }]];
     [items addObject:[PVMenuItem row:@"Mẫu trả lời" symbol:@"text.bubble.fill" tone:PVToneBlue value:nil tap:^(UIView *from) {
         PVTemplatesController *tc = [PVTemplatesController new];
         tc.picking = YES; tc.name = name;
@@ -796,6 +851,8 @@ enum { SInfo, STags, SNote, SOrders, SAppts, SActions, SCount };
         [items addObject:[PVMenuItem row:cust ? @"Hồ sơ khách" : @"Lưu khách" symbol:cust ? @"person.text.rectangle.fill" : @"person.badge.plus" tone:PVToneOrange value:nil tap:^(UIView *from) {
             [PVBizTop() presentViewController:[[UINavigationController alloc] initWithRootViewController:[PVBookUI controllerForCurrentChat]] animated:YES completion:nil];
         }]];
+    PVMenuItem *lock = PVLockItem();
+    if (lock) [items addObject:lock];
     [items addObject:[PVMenuItem row:@"Sổ khách" symbol:@"person.2.fill" tone:PVToneGreen value:nil tap:^(UIView *from) {
         UIViewController *list = [PVBookUI customersController];
         list.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Đóng" style:UIBarButtonItemStylePlain target:list action:@selector(pvClose)];
@@ -838,12 +895,17 @@ static UIView *PVFloatHost(UIViewController *chat) {
     PVFloatButton *b = objc_getAssociatedObject(chat, &kFloatKey);
     BOOL want = [NSUserDefaults.standardUserDefaults boolForKey:PVBizKeyFloatButton];
     if (!want) { [b removeFromSuperview]; return; }
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        for (NSNotificationName name in @[ UIKeyboardWillChangeFrameNotification, UIKeyboardDidChangeFrameNotification, UIKeyboardDidShowNotification, UIKeyboardWillHideNotification, UITextViewTextDidBeginEditingNotification ])
+            [NSNotificationCenter.defaultCenter addObserver:PVBookUI.class selector:@selector(keyboardMoved:) name:name object:nil];
+    });
     if (!b) { b = [PVFloatButton new]; objc_setAssociatedObject(chat, &kFloatKey, b, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
     UIView *host = PVFloatHost(chat);
     if (!host) return;
     if (b.superview != host) { [host addSubview:b]; [b place]; }
     else [b placeIfNeeded];
-    if (host.subviews.lastObject != b) [host bringSubviewToFront:b];
+    [b comeForward];
 }
 // The message field moved. Several parts of it report in one go; answer once.
 + (void)floatButtonMakeRoom {
@@ -856,6 +918,14 @@ static UIView *PVFloatHost(UIViewController *chat) {
         PVFloatButton *b = PVChat.current ? objc_getAssociatedObject(PVChat.current, &kFloatKey) : nil;
         if (b.window) [b placeIfNeeded];
     });
+}
+// The keyboard can carry the message field along without Zalo setting its place again, and
+// then nothing told the button to get out of the way. Asked at the start, and while it moves.
++ (void)keyboardMoved:(NSNotification *)note {
+    if (!PVChat.current) return;
+    [self floatButtonMakeRoom];
+    for (NSNumber *wait in @[ @.08, @.2, @.35, @.6 ])
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [PVBookUI floatButtonMakeRoom]; });
 }
 + (void)detachFloatButtonFrom:(UIViewController *)chat {
     PVFloatButton *b = objc_getAssociatedObject(chat, &kFloatKey);

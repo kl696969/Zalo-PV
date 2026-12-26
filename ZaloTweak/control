@@ -2,8 +2,8 @@ Package: com.iosvn.zalopv.tweak
 Name: Zalỏ
 Version: 1.0.0
 Architecture: iphoneos-arm64
-Description: Ghi âm cuộc gọi có tiếng bíp báo và tự trả lời khi vắng cho Zalo.
+Description: Thêm công cụ bán hàng, chống thu hồi, tải ảnh và video, ghi âm cuộc gọi, hình nền và giao diện kính cho Zalo.
 Maintainer: iOSVN
 Author: iOSVN
 Section: Tweaks
-Depends: firmware (>= 15.0)
+Depends: firmware (>= 15.1), mobilesubstrate

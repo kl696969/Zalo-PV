@@ -23,3 +23,5 @@ FOUNDATION_EXPORT void PVStyleDressProvider(CXProviderConfiguration *config);
 FOUNDATION_EXPORT void PVStyleKnowProvider(CXProvider *provider);
 
 FOUNDATION_EXPORT void PVStyleCallLayout(UIViewController *vc, BOOL leaving);
+FOUNDATION_EXPORT BOOL PVStyleCallPageShown(void);
+FOUNDATION_EXPORT BOOL PVStyleHasCallPicture(void);

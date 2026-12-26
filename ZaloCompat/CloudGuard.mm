@@ -108,14 +108,22 @@ static void ZPVInstallCloudGuard(void) {
 }
 
 // Whatever kills the app next leaves its name and where it came from in the log.
-static NSUncaughtExceptionHandler *ZPVPreviousHandler;
+static NSUncaughtExceptionHandler *ZPVPreviousHandler, *ZPVFirstHandler;
 static void ZPVLogException(NSException *e) {
+	// Each of two handlers may have the other as the one before it: once round, then on to
+	// the one that was there first (Zalo's own report).
+	static int times;
+	if (++times > 1) {
+		if (times == 2 && ZPVFirstHandler && ZPVFirstHandler != ZPVPreviousHandler) ZPVFirstHandler(e);
+		return;
+	}
 	ZCLog(@"CRASH exception %@: %@ at %@", e.name, e.reason, ZPVWhere(e));
 	if (ZPVPreviousHandler) ZPVPreviousHandler(e);
 }
 static void ZPVInstallExceptionLog(void) {
 	NSUncaughtExceptionHandler *current = NSGetUncaughtExceptionHandler();
 	if (current == ZPVLogException) return;
+	if (!ZPVFirstHandler) ZPVFirstHandler = current;
 	ZPVPreviousHandler = current;
 	NSSetUncaughtExceptionHandler(ZPVLogException);
 }

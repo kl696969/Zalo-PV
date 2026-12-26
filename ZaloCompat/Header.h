@@ -37,6 +37,7 @@ extern BOOL createDirectoryIfNotExists(NSString *path);
 extern BOOL prepareGroupContainer(NSURL *container);
 extern BOOL prepareDefaultsContainer(NSURL *container);
 extern NSURL *getAppGroupPathIfExists();
+extern NSDictionary *zcOwnEntitlements(void);
 
 // Where the app's original entitlements are intact these redirects are
 // destructive: they move Facebook's session where the extension never looks.

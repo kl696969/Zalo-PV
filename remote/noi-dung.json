@@ -1,0 +1,599 @@
+{
+  "app": "zalo",
+  "so": 7,
+  "ban_moi": {
+    "ban": "3.37.5",
+    "moi": [
+      "Trợ lý AI soạn trả lời và ghi nhớ mẫu",
+      "Ẩn tin quảng cáo từ OA",
+      "Kính cho nút xám, nút xanh trong chat OA"
+    ],
+    "link": "https://github.com/iOSVNNews/Zalo/releases"
+  },
+  "thong_bao": null,
+  "bao_loi": "https://v.iosvn.com.vn/bao-loi",
+  "tat": [],
+  "mua": [],
+  "bieu_tuong": [],
+  "hoi_dap": [
+    {
+      "id": "danh-sach-trang",
+      "nhom": "Sự cố hay gặp",
+      "hoi": "Danh sách tin nhắn trống trơn, chỉ thấy các ô trắng hoặc mờ",
+      "dap": "Bạn đang bật \"Che danh sách tin nhắn\", tin nhắn không mất.\n\nCách tắt:\n1. Bấm nút bên dưới để mở Riêng tư.\n2. Ở phần \"Trên iPhone này\", tắt \"Che danh sách tin nhắn\".\n3. Quay lại danh sách và cuộn nhẹ một cái là hiện lại.",
+      "tu_khoa": [
+        "không hiện tin nhắn",
+        "mất tin nhắn",
+        "không thấy tên",
+        "ô trắng",
+        "làm mờ",
+        "bị che",
+        "trắng xoá"
+      ],
+      "trang": "rieng-tu",
+      "nut": "Mở Riêng tư để tắt"
+    },
+    {
+      "id": "thong-bao",
+      "nhom": "Sự cố hay gặp",
+      "hoi": "Không nhận được thông báo tin nhắn",
+      "dap": "Zalỏ cần chứng chỉ ký có ít nhất một App Group thì thông báo mới chạy.\n\n1. Vào Cài đặt của iPhone › Thông báo, xem ứng dụng đã được bật chưa.\n2. Trong Zalỏ Business › Khác, bấm \"Gửi thử một thông báo\".\n3. Vẫn không có thì hỏi nơi bán chứng chỉ xem có App Group không, rồi ký lại IPA.\n\nBật \"Giữ chạy nền\" có thể giúp thêm nhưng tốn pin.",
+      "tu_khoa": [
+        "push",
+        "noti",
+        "mất thông báo",
+        "không báo tin",
+        "app group",
+        "chứng chỉ"
+      ]
+    },
+    {
+      "id": "thu-hoi-chung-chi",
+      "nhom": "Sự cố hay gặp",
+      "hoi": "App không mở được vì chứng chỉ bị thu hồi, có mất tin nhắn không?",
+      "dap": "Chưa mất, tin nhắn còn trong máy chừng nào bạn chưa xoá app.\n\n1. Đừng xoá app cũ.\n2. Ký lại IPA bằng chứng chỉ mới rồi cài đè.\n3. Máy có thể không cho cài đè khi chứng chỉ thuộc tài khoản khác. Lúc đó phải xoá app cũ, và chỉ lấy lại được tin từ bản sao lưu.\n\nVì vậy nên sao lưu ngay khi app còn mở được.",
+      "tu_khoa": [
+        "revoke",
+        "cert",
+        "văng khi mở",
+        "không thể xác minh",
+        "mất tin",
+        "hết hạn"
+      ],
+      "trang": "sao-luu"
+    },
+    {
+      "id": "thay-zalo-goc",
+      "nhom": "Sự cố hay gặp",
+      "hoi": "Cài Zalỏ có đè lên Zalo tải từ App Store không?",
+      "dap": "Có. Zalỏ dùng chung mã gói với Zalo gốc nên hai app không ở cùng một máy được, và thường phải gỡ Zalo gốc trước.\n\nTrước khi gỡ: mở Zalo gốc, sao lưu tin nhắn lên zCloud hoặc Google Drive và nhớ mã bảo vệ. Cài Zalỏ xong thì khôi phục bằng mã đó.",
+      "tu_khoa": [
+        "song song",
+        "hai zalo",
+        "2 zalo",
+        "bundle",
+        "gỡ zalo",
+        "chuyển sang"
+      ]
+    },
+    {
+      "id": "zcloud",
+      "nhom": "Sự cố hay gặp",
+      "hoi": "Khôi phục zCloud báo lỗi khoá Apple",
+      "dap": "Khoá bảo vệ lưu bằng Apple nằm trong iCloud Keychain của riêng VNG, chỉ Zalo tải từ App Store đọc được.\n\nTrên Zalỏ, hãy khôi phục bằng mã bảo vệ hoặc Google Drive. Chưa có mã thì mở Zalo gốc để tạo hoặc đổi mã trước khi chuyển sang Zalỏ.",
+      "tu_khoa": [
+        "restore",
+        "khôi phục tin nhắn",
+        "mã bảo vệ",
+        "icloud",
+        "keychain",
+        "google drive"
+      ]
+    },
+    {
+      "id": "mo-menu",
+      "nhom": "Sự cố hay gặp",
+      "hoi": "Mở menu Zalỏ Business ở đâu?",
+      "dap": "Có bốn cách:\n• Giữ lâu thanh tab ở dưới cùng. Giữ ở tab Cá nhân thì ra bảng đổi tài khoản.\n• Chạm 2 lần bằng 3 ngón tay.\n• Bấm nút bánh răng cam ở tab Cá nhân.\n• Bấm thẻ Zalỏ Business ở đầu màn Cài đặt của Zalo.\n\nHai nút cuối ẩn hiện được trong \"Nút mở nhanh\".",
+      "tu_khoa": [
+        "setting",
+        "cài đặt mod",
+        "không thấy menu",
+        "nút cam",
+        "bánh răng"
+      ],
+      "trang": "nut-mo"
+    },
+    {
+      "id": "nong-may",
+      "nhom": "Sự cố hay gặp",
+      "hoi": "Máy nóng, giật hoặc hao pin",
+      "dap": "Thử lần lượt, xong mỗi bước dùng một lúc xem đỡ chưa:\n1. Đổi hình nền video sang ảnh.\n2. Tắt bớt các mục kính.\n3. Tắt \"Giữ chạy nền\" ở menu chính.\n\nVẫn giật thì gửi báo lỗi ngay sau khi vừa bị, nhật ký chỉ giữ 12 giờ gần nhất.",
+      "tu_khoa": [
+        "lag",
+        "đơ",
+        "tốn pin",
+        "chậm",
+        "nóng"
+      ],
+      "trang": "giao-dien"
+    },
+    {
+      "id": "rui-ro",
+      "nhom": "Sự cố hay gặp",
+      "hoi": "Dùng chống thu hồi, xem Story ẩn danh có bị khoá tài khoản không?",
+      "dap": "iOSVN không hứa trước được. Chống thu hồi, xem Story ẩn danh, tự trả lời và gửi tin theo nhãn có thể trái điều khoản của Zalo, rủi ro với tài khoản do bạn tự chịu.\n\nTài khoản quan trọng thì nên tắt các mục này, và đừng gửi tin hàng loạt cho người lạ.",
+      "tu_khoa": [
+        "ban acc",
+        "khoá nick",
+        "vi phạm",
+        "an toàn không",
+        "ẩn danh"
+      ],
+      "trang": "tai-ve"
+    },
+    {
+      "id": "doi-icon",
+      "nhom": "Sự cố hay gặp",
+      "hoi": "Đổi biểu tượng app mà không đổi",
+      "dap": "Hay gặp nhất: Zalỏ được ký bằng cert của bundle khác, nhất là cert cấp theo UDID. Có máy iOS sẽ không cho app tự đổi, khi đó bạn chọn biểu tượng trong app ký (ESign, KSign...) ngay trước khi cài.\n\nNếu trước đây vẫn đổi được:\n1. Chọn lại, đợi iOS báo đã đổi rồi mới chọn cái khác.\n2. Màn hình chính vẫn hiện hình cũ thì khởi động lại iPhone.\n\nDanh sách chỉ có \"Mặc định\" là do IPA bạn cài không kèm biểu tượng của Zalỏ, hoặc trình ký đã bỏ chúng.",
+      "tu_khoa": [
+        "icon",
+        "đổi icon",
+        "biểu tượng không đổi",
+        "logo",
+        "lỗi 54"
+      ],
+      "trang": "giao-dien"
+    },
+    {
+      "id": "vang-app",
+      "nhom": "Sự cố hay gặp",
+      "hoi": "App bị văng, gửi lỗi cho iOSVN thế nào?",
+      "dap": "Mở lại app, vào \"Gửi báo lỗi cho iOSVN\", ghi vài chữ đang làm gì thì bị văng rồi bấm gửi. Bạn xem trước được toàn bộ nội dung gửi đi.\n\nNên gửi trong ngày, vì nhật ký chỉ giữ 12 giờ gần nhất.",
+      "tu_khoa": [
+        "crash",
+        "thoát ra",
+        "đứng máy",
+        "log",
+        "nhật ký"
+      ],
+      "trang": "bao-loi"
+    },
+    {
+      "id": "thu-hoi",
+      "nhom": "Tin nhắn",
+      "hoi": "Xem lại tin đã bị thu hồi",
+      "dap": "Bật ô \"Chống thu hồi\" ở menu chính (mặc định đã bật). Khi người gửi thu hồi, nội dung gốc hiện màu cam ngay trong bong bóng chat, chạm vào để xem đủ hoặc chép.\n\nTất cả tin đã bị thu hồi nằm ở mục \"Tin đã bị thu hồi\". Chỉ giữ được tin máy đã nhận sau khi cài Zalỏ.",
+      "tu_khoa": [
+        "khôi phục tin",
+        "xem tin xoá",
+        "recall",
+        "thu hoi"
+      ],
+      "trang": "thu-hoi"
+    },
+    {
+      "id": "giu-binh-luan",
+      "nhom": "Tin nhắn",
+      "hoi": "Xem lại bình luận Nhật ký đã bị xoá",
+      "dap": "Bình luận bạn đã xem mà sau đó bị xoá sẽ hiện lại đúng chỗ khi bạn mở lại bài, có ghi \"đã bị xoá\" ở cuối.\n\nChỉ giữ được bình luận máy bạn đã tải trước khi bị xoá, trên bài đăng và ảnh ở Nhật ký. Người bình luận đổi quyền riêng tư hoặc chặn bạn thì bình luận cũng hiện như bị xoá.\n\nBật tắt ở Riêng tư › Nhật ký.",
+      "tu_khoa": [
+        "cmt",
+        "comment",
+        "thu hồi bình luận",
+        "xoá bình luận"
+      ],
+      "trang": "rieng-tu"
+    },
+    {
+      "id": "tai-story",
+      "nhom": "Tin nhắn",
+      "hoi": "Tải ảnh, video, Story về máy",
+      "dap": "Mở ảnh, video hoặc Story toàn màn hình rồi bấm nút ⬇︎. Trong Zalo Video, nút ⬇︎ nằm ở góc trên bên phải mỗi video.\n\nTệp được lưu vào ứng dụng Ảnh. Video vừa xem cũng có trong mục \"Tải ảnh, video, Story\". Một số video phát trực tuyến dạng HLS thì không tải được.",
+      "tu_khoa": [
+        "download",
+        "lưu video",
+        "lưu story",
+        "tải về"
+      ],
+      "trang": "tai-ve"
+    },
+    {
+      "id": "anh-goc",
+      "nhom": "Tin nhắn",
+      "hoi": "Gửi ảnh, video không bị giảm chất lượng",
+      "dap": "Bật \"Ép gửi ảnh gốc\" trong mục \"Tải ảnh, video, Story\": ảnh vẫn hiện là ảnh trong chat nhưng giữ đủ độ phân giải. Người nhận mở ảnh rồi chọn HD để xem bản lớn. Gửi lâu hơn và tốn dữ liệu hơn.\n\nCần đúng từng byte thì mở khung chat, bấm nút cam › Gửi ảnh gốc, ảnh sẽ đi dạng tệp.",
+      "tu_khoa": [
+        "hd",
+        "nét",
+        "nguyên bản",
+        "mờ ảnh",
+        "full hd"
+      ],
+      "trang": "tai-ve"
+    },
+    {
+      "id": "giong-noi",
+      "nhom": "Tin nhắn",
+      "hoi": "Gửi giọng nói từ video hoặc nhạc có sẵn",
+      "dap": "Trong khung chat, bấm nút micro để mở bảng ghi âm rồi chọn \"Video, nhạc\". Chọn được đoạn cần gửi, tối đa 5 phút, và nghe thử trước.\n\nMuốn lưu tin thoại của người khác: giữ tin đó › Lưu tin thoại.",
+      "tu_khoa": [
+        "voice",
+        "ghi âm giả",
+        "tin thoại",
+        "lưu voice",
+        "mp3"
+      ]
+    },
+    {
+      "id": "dich",
+      "nhom": "Tin nhắn",
+      "hoi": "Dịch tin nhắn",
+      "dap": "Mở \"Dịch tin nhắn\" để bật nút Dịch khi giữ một tin, hoặc ở ô nhập lúc đang gõ, và chọn ngôn ngữ.\n\nCó hai máy dịch: Google nhanh và nhiều thứ tiếng nhưng câu cần dịch được gửi tới Google; iPhone tự dịch thì chữ không rời máy, cần tải gói ngôn ngữ.",
+      "tu_khoa": [
+        "translate",
+        "tiếng anh",
+        "tiếng trung"
+      ],
+      "trang": "dich"
+    },
+    {
+      "id": "quang-cao",
+      "nhom": "Tin nhắn",
+      "hoi": "Chặn quảng cáo trong Zalo",
+      "dap": "Bật ô \"Chặn quảng cáo\" ở menu chính (mặc định đã bật). Nó bỏ tin \"Được tài trợ\" trong danh sách chat, quảng cáo ở Nhật ký, Story và kênh Video, cùng các banner khuyến mãi.\n\nOA gửi quảng cáo bằng tin nhắn thường thì OA đó tạm rời danh sách, có tin đơn hàng hay OTP lại hiện ra. Bấm nút bên dưới để chặn hẳn hoặc luôn hiện từng OA. Muốn hết từ gốc thì mở trang OA trong Zalo và chọn Bỏ quan tâm.\n\nVẫn thấy quảng cáo thì chụp màn hình và gửi báo lỗi cho iOSVN.",
+      "tu_khoa": [
+        "ads",
+        "được tài trợ",
+        "banner",
+        "qc",
+        "oa",
+        "kiki",
+        "khuyến mãi",
+        "ưu đãi"
+      ],
+      "trang": "quang-cao-oa"
+    },
+    {
+      "id": "giay-chep",
+      "nhom": "Tin nhắn",
+      "hoi": "Hiện giờ đến từng giây, chạm hai lần để chép tin",
+      "dap": "Vào \"Hình nền và kính\" › Trong khung chat, bật \"Giờ chính xác đến giây\" hoặc \"Chạm hai lần để chép tin\". Mở lại khung chat để thấy thay đổi.",
+      "tu_khoa": [
+        "copy tin",
+        "sao chép",
+        "thời gian"
+      ],
+      "trang": "giao-dien"
+    },
+    {
+      "id": "link-safari",
+      "nhom": "Tin nhắn",
+      "hoi": "Mở link bằng Safari thay vì trong Zalo",
+      "dap": "Bật \"Mở link bằng Safari\" trong mục \"Tải ảnh, video, Story\". Link web bên ngoài sẽ mở ở Safari, trang của Zalo vẫn mở trong app.",
+      "tu_khoa": [
+        "trình duyệt",
+        "liên kết",
+        "web"
+      ],
+      "trang": "tai-ve"
+    },
+    {
+      "id": "ghi-am",
+      "nhom": "Cuộc gọi",
+      "hoi": "Ghi âm, ghi hình cuộc gọi",
+      "dap": "Bật ô \"Ghi âm cuộc gọi\" hoặc \"Ghi hình cuộc gọi video\" ở menu chính. Zalỏ tự ghi khi cuộc gọi kết nối và phát 2 tiếng bíp cho đầu bên kia biết. Bản ghi nằm ở \"Bản ghi âm cuộc gọi\".\n\nChỉ ghi khi các bên đồng ý.",
+      "tu_khoa": [
+        "record",
+        "thu âm",
+        "nghe lại cuộc gọi"
+      ],
+      "trang": "ghi-am"
+    },
+    {
+      "id": "nhac-chuong",
+      "nhom": "Cuộc gọi",
+      "hoi": "Đổi nhạc chuông, hình nền khi gọi",
+      "dap": "Mở \"Nhạc chuông và cuộc gọi\": chọn ảnh hoặc video nền, nhạc chuông đến, nhạc chờ và âm báo tin nhắn. Nhạc chuông lấy 30 giây đầu của bài. Bấm \"Mô phỏng cuộc gọi\" để xem trước.\n\nCác thay đổi chỉ hiện trên máy bạn.",
+      "tu_khoa": [
+        "ringtone",
+        "chuông",
+        "nhạc chờ",
+        "âm báo"
+      ],
+      "trang": "am-thanh"
+    },
+    {
+      "id": "goi-lan",
+      "nhom": "Cuộc gọi",
+      "hoi": "Cuộc gọi Zalo bị lẫn với Messenger",
+      "dap": "Bật ô \"Gọi Zalo không lẫn Messenger\" ở menu chính. Chuông sẽ đổ trong Zalo và không hiện màn hình gọi của iPhone. Máy không gặp lỗi này thì không cần bật.",
+      "tu_khoa": [
+        "callkit",
+        "facetime",
+        "gọi nhầm",
+        "messenger"
+      ]
+    },
+    {
+      "id": "an-da-xem",
+      "nhom": "Riêng tư",
+      "hoi": "Ẩn \"Đã xem\" và \"Đang nhập\"",
+      "dap": "Bật ô 'Ẩn \"Đã xem\"' ở menu chính, hoặc trong mục Riêng tư.\n\nMuốn ẩn cả trạng thái online thì dùng cài đặt của Zalo: Quyền riêng tư › Hiện trạng thái truy cập.",
+      "tu_khoa": [
+        "seen",
+        "ghost",
+        "đang soạn",
+        "online"
+      ],
+      "trang": "rieng-tu"
+    },
+    {
+      "id": "story-an-danh",
+      "nhom": "Riêng tư",
+      "hoi": "Xem Story ẩn danh",
+      "dap": "Bật \"Xem Story ẩn danh\" trong mục \"Tải ảnh, video, Story\" trước khi mở Story. Người đăng không thấy bạn trong danh sách đã xem. Lượt xem đã gửi trước đó thì không gỡ được.",
+      "tu_khoa": [
+        "tin ẩn danh",
+        "xem lén"
+      ],
+      "trang": "tai-ve"
+    },
+    {
+      "id": "khoa-chat",
+      "nhom": "Riêng tư",
+      "hoi": "Khoá riêng một cuộc trò chuyện",
+      "dap": "Mở khung chat đó, bấm nút cam › Khoá chat này. Mở bằng Face ID, hoặc đặt mã PIN riêng trong Riêng tư › Khoá trò chuyện. Danh sách chat và thông báo sẽ không hiện nội dung của chat đã khoá.",
+      "tu_khoa": [
+        "mật khẩu",
+        "face id",
+        "pin",
+        "lock"
+      ],
+      "trang": "rieng-tu"
+    },
+    {
+      "id": "chat-an",
+      "nhom": "Riêng tư",
+      "hoi": "Trò chuyện ẩn: giấu khỏi tìm kiếm, tắt thông báo",
+      "dap": "Vào Riêng tư › Trò chuyện ẩn, mở bằng Face ID hoặc mật mã iPhone. Ở đó có danh sách đang ẩn, nút bỏ ẩn, và các công tắc giấu khỏi tìm kiếm, không báo tin nhắn, không báo cuộc gọi.",
+      "tu_khoa": [
+        "ẩn chat",
+        "giấu tin",
+        "mã pin ẩn"
+      ],
+      "trang": "rieng-tu"
+    },
+    {
+      "id": "che-man-hinh",
+      "nhom": "Riêng tư",
+      "hoi": "Che nội dung khi người khác nhìn máy",
+      "dap": "Vào Riêng tư › Trên iPhone này: \"Che màn hình khi đa nhiệm\" và \"Che danh sách tin nhắn\" (làm mờ ảnh, tên, nội dung). Có thêm \"Hỏi lại trước khi gọi\" để khỏi bấm gọi nhầm.",
+      "tu_khoa": [
+        "làm mờ",
+        "gọi nhầm",
+        "đa nhiệm"
+      ],
+      "trang": "rieng-tu"
+    },
+    {
+      "id": "an-tab",
+      "nhom": "Riêng tư",
+      "hoi": "Ẩn tab Danh bạ, Khám phá, Nhật ký",
+      "dap": "Vào Riêng tư › Thanh tab dưới, bật tab muốn ẩn rồi thoát hẳn Zalỏ và mở lại. Mục này đang thử nghiệm.",
+      "tu_khoa": [
+        "bỏ tab",
+        "thanh dưới",
+        "gọn"
+      ],
+      "trang": "rieng-tu"
+    },
+    {
+      "id": "hinh-nen",
+      "nhom": "Giao diện",
+      "hoi": "Đặt hình nền ảnh hoặc video",
+      "dap": "Mở \"Hình nền và kính\" › Hình nền. Đặt được riêng cho cả ứng dụng, khung chat và màn hình cuộc gọi. Chọn ảnh, hoặc video thì sẽ lặp và tắt tiếng.\n\nChữ khó đọc thì kéo thanh làm dịu nền ngay bên dưới.",
+      "tu_khoa": [
+        "wallpaper",
+        "background",
+        "nền động"
+      ],
+      "trang": "giao-dien"
+    },
+    {
+      "id": "liquid-glass",
+      "nhom": "Giao diện",
+      "hoi": "Bật kính Liquid Glass",
+      "dap": "Cần iOS 26 trở lên. Mở \"Hình nền và kính\" › Kính Liquid Glass, bật từng chỗ: các tab và danh sách, thanh tiêu đề, bong bóng tin nhắn, ô nhập. \"Liquid LS\" là kiểu kính trong và bo tròn hơn.",
+      "tu_khoa": [
+        "kính",
+        "ios 26",
+        "trong suốt",
+        "glass"
+      ],
+      "trang": "giao-dien"
+    },
+    {
+      "id": "phong-chu",
+      "nhom": "Giao diện",
+      "hoi": "Đổi phông chữ, cỡ chữ, màu nhấn",
+      "dap": "Phông và cỡ chữ ở mục \"Phông chữ và cỡ chữ\": chọn phông Google có tiếng Việt, hoặc tệp .ttf, .otf của bạn.\n\nMàu nhấn ở \"Hình nền và kính\" › Màu sắc.",
+      "tu_khoa": [
+        "font",
+        "chữ to",
+        "màu sắc"
+      ],
+      "trang": "phong-chu"
+    },
+    {
+      "id": "cam-xuc",
+      "nhom": "Giao diện",
+      "hoi": "Đổi biểu tượng cảm xúc, hiệu ứng mùa, icon app",
+      "dap": "Tất cả ở \"Hình nền và kính\" › Trang trí. Bộ cảm xúc và siêu cảm xúc chỉ máy bạn thấy, người nhận vẫn nhận cảm xúc thường của Zalo.\n\nKhông thấy icon để chọn thì IPA bạn cài không kèm icon của Zalỏ.\n\nHoa đào hoa mai rơi quanh năm: Hiệu ứng theo mùa › Đào mai rơi. Chỉ thích một loại thì tắt Cánh đào hoặc Cánh mai ở cùng trang.",
+      "tu_khoa": [
+        "emoji",
+        "reaction",
+        "noel",
+        "tết",
+        "tuyết",
+        "biểu tượng",
+        "đào",
+        "mai",
+        "hoa rơi"
+      ],
+      "trang": "giao-dien"
+    },
+    {
+      "id": "so-khach",
+      "nhom": "Bán hàng",
+      "hoi": "Lưu khách, đơn hàng, lịch hẹn",
+      "dap": "Trong khung chat, bấm nút cam › Lưu khách. Mỗi khách có tên, số điện thoại, nhãn, ghi chú, đơn hàng và lịch hẹn có nhắc. Xem tất cả ở Bán hàng › Sổ khách.",
+      "tu_khoa": [
+        "crm",
+        "khách hàng",
+        "đơn",
+        "nhắc hẹn"
+      ],
+      "trang": "so-khach"
+    },
+    {
+      "id": "mau-san-pham",
+      "nhom": "Bán hàng",
+      "hoi": "Gửi nhanh mẫu trả lời và sản phẩm",
+      "dap": "Soạn trước ở Bán hàng › Mẫu trả lời và Sản phẩm. Trong khung chat, bấm nút cam › Gửi mẫu hoặc Gửi sản phẩm. Viết {tên} trong mẫu thì Zalỏ tự thay bằng tên khách.",
+      "tu_khoa": [
+        "template",
+        "tin nhắn mẫu",
+        "catalog",
+        "báo giá"
+      ],
+      "trang": "mau"
+    },
+    {
+      "id": "tu-tra-loi",
+      "nhom": "Bán hàng",
+      "hoi": "Tự trả lời khi vắng",
+      "dap": "Bật ô \"Tự trả lời\" ở menu chính, rồi vào \"Cài đặt tự trả lời\" để sửa tin vắng mặt, từ khoá, giờ làm việc và khoảng chờ. Chỉ trả lời chat 1-1, mỗi người một lần trong khoảng chờ.\n\nMỗi câu trả lời gửi kèm được 5 ảnh, video hoặc tệp, chọn được cách khớp từ khoá và tắt riêng. Bật \"Chỉ trả lời khi khớp từ khoá\" thì tin không khớp sẽ im lặng.\n\nMuốn AI trả lời những tin không khớp từ khoá thì vào \"AI tự trả lời\" ở cùng trang.\n\nTính năng này tốn pin hơn vì phải giữ Zalo chạy nền, và có thể trái điều khoản của Zalo.",
+      "tu_khoa": [
+        "auto reply",
+        "bot trả lời",
+        "vắng mặt",
+        "gửi ảnh tự động",
+        "gửi video",
+        "gửi tệp"
+      ],
+      "trang": "tu-tra-loi"
+    },
+    {
+      "id": "tro-ly-ai",
+      "nhom": "Bán hàng",
+      "hoi": "Dùng Trợ lý AI để trả lời tin nhắn",
+      "dap": "1. Bấm nút bên dưới, chọn nhà cung cấp AI rồi dán API key. Chọn OpenRouter thì đăng nhập là xong.\n2. Ghi bảng giá, địa chỉ, phí giao vào \"Thông tin shop\".\n3. Trong chat, giữ tin của khách rồi chọn \"AI trả lời\". Câu trả lời nằm trong ô nhập, xem lại rồi gửi.\n\nAI nhớ những câu bạn đã duyệt gửi. Mở \"Ghi nhớ của AI\" để dạy thêm, sửa hoặc xoá.\n\nMuốn AI tự trả lời khi vắng thì bật cả \"Tự trả lời\" ở menu chính và \"AI tự trả lời khách\". Chi phí tính vào tài khoản AI của bạn, gói ChatGPT hay Claude trả hằng tháng không dùng được ở đây.",
+      "tu_khoa": [
+        "ai",
+        "chatgpt",
+        "gemini",
+        "claude",
+        "openrouter",
+        "api key",
+        "tự động trả lời",
+        "ghi nhớ",
+        "chatbot"
+      ],
+      "trang": "tro-ly-ai",
+      "nut": "Mở Trợ lý AI"
+    },
+    {
+      "id": "gui-nhan",
+      "nhom": "Bán hàng",
+      "hoi": "Gửi tin cho nhiều khách theo nhãn",
+      "dap": "Vào Bán hàng › Gửi theo nhãn. Mỗi lượt tối đa 30 người, cách nhau 6 đến 12 giây.\n\nChỉ gửi cho khách đã đồng ý nhận tin. Gửi hàng loạt cho người lạ dễ bị Zalo khoá tài khoản.",
+      "tu_khoa": [
+        "broadcast",
+        "hàng loạt",
+        "gửi tất cả"
+      ],
+      "trang": "gui-nhan"
+    },
+    {
+      "id": "sao-luu",
+      "nhom": "Khác",
+      "hoi": "Sao lưu và khôi phục",
+      "dap": "Mở \"Sao lưu và khôi phục\" › Xuất bản sao lưu. Tệp gồm tin nhắn, ảnh, video và cài đặt của Zalo, lưu được vào Tệp hoặc iCloud Drive. Nên chọn \"Xuất có mật khẩu\", và đặt nhắc theo tuần hoặc tháng.\n\nKhôi phục: chọn tệp ở \"Khôi phục từ tệp\".",
+      "tu_khoa": [
+        "backup",
+        "chuyển máy",
+        "xuất tin nhắn"
+      ],
+      "trang": "sao-luu"
+    },
+    {
+      "id": "google-drive",
+      "nhom": "Khác",
+      "hoi": "Sao lưu video, tệp, tin thoại lên Google Drive",
+      "dap": "Zalo chỉ sao lưu ảnh lên Drive. Muốn thêm video, tệp và tin thoại:\n\n1. Đăng nhập Google Drive trong phần sao lưu của Zalo. Zalỏ dùng lại tài khoản đó, không có đăng nhập riêng.\n2. Mở trang Google Drive của Zalỏ, bật \"Kèm video, tệp, tin thoại\".\n3. Bấm \"Gửi lên Drive ngay\" và để app mở cho tới khi xong. Sau đó mỗi ngày tự chạy.\n\nĐổi máy: khôi phục tin nhắn trước, rồi vào lại trang này bấm \"Tải về máy này\". Mục nào máy đã có thì giữ nguyên.\n\nMặc định chỉ chạy bằng Wi-Fi, mỗi mục tối đa 500 MB và tính vào dung lượng Google của bạn.",
+      "tu_khoa": [
+        "drive",
+        "gdrive",
+        "backup video",
+        "sao lưu video",
+        "mất video",
+        "google"
+      ],
+      "trang": "google-drive"
+    },
+    {
+      "id": "nhieu-tai-khoan",
+      "nhom": "Khác",
+      "hoi": "Dùng nhiều tài khoản Zalo",
+      "dap": "Giữ lâu tab Cá nhân, hoặc bấm \"Đổi tài khoản Zalo\" ở đầu menu, rồi chọn tài khoản. Lần đầu bấm \"Thêm tài khoản\" để đăng nhập.\n\nMỗi lúc chỉ một tài khoản hoạt động.",
+      "tu_khoa": [
+        "2 nick",
+        "đổi acc",
+        "chuyển tài khoản"
+      ]
+    },
+    {
+      "id": "don-dep",
+      "nhom": "Khác",
+      "hoi": "Giải phóng dung lượng, xem lịch âm",
+      "dap": "\"Dọn bộ nhớ đệm\" xoá tệp tạm và bộ nhớ trang web. Tin nhắn, ảnh, video trong chat còn nguyên.\n\nLịch âm Việt Nam nằm ở mục Khác › Lịch âm.",
+      "tu_khoa": [
+        "bộ nhớ đầy",
+        "cache",
+        "lunar",
+        "ngày âm"
+      ],
+      "trang": "don-dep"
+    },
+    {
+      "id": "dat-lai",
+      "nhom": "Khác",
+      "hoi": "Đặt lại toàn bộ cài đặt của Zalỏ về mặc định",
+      "dap": "Mở \"Đặt lại mặc định\" ở phần Riêng tư và dữ liệu, bấm \"Đặt lại toàn bộ cài đặt\", rồi đóng hẳn Zalỏ và mở lại. Chưa mở lại thì hình nền, kính và màu cũ có thể còn trên màn hình.\n\nTin nhắn, sổ khách, mẫu trả lời, chat đã khoá và bản ghi âm giữ nguyên. Đổi ý thì bấm \"Hoàn tác\" ngay tại trang đó.",
+      "tu_khoa": [
+        "reset",
+        "khôi phục cài đặt",
+        "xoá cài đặt",
+        "mặc định",
+        "cài lại mod"
+      ],
+      "trang": "dat-lai"
+    },
+    {
+      "id": "nen-den",
+      "nhom": "Giao diện",
+      "hoi": "Đặt lại mặc định rồi mà nền vẫn đen (OLED)",
+      "dap": "Đóng hẳn Zalỏ rồi mở lại trước, vì nhiều cài đặt chỉ đổi khi mở lại app.\n\nVẫn đen thì đó là giao diện tối của Zalo, Zalỏ không có chế độ OLED riêng nên đặt lại không đổi được. Vào Cài đặt của Zalo › Giao diện và ngôn ngữ, chọn Giao diện sáng.\n\nNếu bạn có ghép thêm mod khác vào IPA thì tắt chế độ đen ở mod đó.",
+      "tu_khoa": [
+        "oled",
+        "nền đen",
+        "đen thui",
+        "giao diện tối",
+        "dark mode",
+        "chế độ tối"
+      ]
+    }
+  ]
+}

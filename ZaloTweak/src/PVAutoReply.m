@@ -7,8 +7,12 @@
 // Foundation, either version 3 of the License, or (at your option) any later
 // version. See the LICENSE file at the root of this repository.
 
+#import "PVOwnCall.h"
 #import "PVAutoReply.h"
+#import "PVReply.h"
+#import "PVAI.h"
 #import "PVBizPlus.h"
+#import "PVBook.h"
 #import "PVLog.h"
 #import "PVExtras.h"
 #import <UIKit/UIKit.h>
@@ -28,6 +32,7 @@ NSString *const PVReplyKeyAway = @"pvar.away";
 NSString *const PVReplyKeyRules = @"pvar.rules";
 NSString *const PVReplyKeyCooldown = @"pvar.cooldown";
 NSString *const PVReplyKeyAlways = @"pvar.always";
+NSString *const PVReplyKeyOnlyRules = @"pvar.onlyrules";
 NSString *const PVNotifyKeyBackground = @"pvnotify.awake";
 static NSString *const kLastReplied = @"pvar.last";
 
@@ -35,21 +40,6 @@ static id PVGet(id obj, NSString *key) {
     SEL s = NSSelectorFromString(key);
     if (!obj || ![obj respondsToSelector:s]) return nil;
     @try { return [obj valueForKey:key]; } @catch (__unused NSException *e) { return nil; }
-}
-
-static NSString *PVFold(NSString *s) {
-    NSString *f = [[s ?: @"" stringByFoldingWithOptions:NSDiacriticInsensitiveSearch | NSCaseInsensitiveSearch | NSWidthInsensitiveSearch
-                                                 locale:[NSLocale localeWithLocaleIdentifier:@"vi_VN"]] lowercaseString];
-    f = [f stringByReplacingOccurrencesOfString:@"đ" withString:@"d"];
-    NSMutableString *out = [NSMutableString stringWithString:@" "];
-    BOOL space = YES;
-    for (NSUInteger i = 0; i < f.length; i++) {
-        unichar c = [f characterAtIndex:i];
-        if ([NSCharacterSet.alphanumericCharacterSet characterIsMember:c]) { [out appendFormat:@"%C", c]; space = NO; }
-        else if (!space) { [out appendString:@" "]; space = YES; }
-    }
-    if (!space) [out appendString:@" "];
-    return out;
 }
 
 @interface PVAutoReply () <CXCallObserverDelegate>
@@ -67,6 +57,7 @@ static NSString *PVFold(NSString *s) {
     NSMutableOrderedSet<NSString *> *_handled;   // messages already looked at
     NSMutableOrderedSet<NSString *> *_notified;  // messages already shown as a banner
     NSMutableDictionary<NSString *, NSNumber *> *_recentText;   // thread|sender|text → when shown
+    NSMutableDictionary<NSString *, NSMutableArray<NSString *> *> *_asked;   // main thread: waiting for the assistant
 }
 
 + (instancetype)shared {
@@ -93,7 +84,7 @@ static NSString *PVFold(NSString *s) {
     _handled = [NSMutableOrderedSet orderedSet];
     _notified = [NSMutableOrderedSet orderedSet];
     _recentText = [NSMutableDictionary dictionary];
-    _calls = [CXCallObserver new];
+    _calls = [PVCallObserver new];
     [_calls setDelegate:self queue:dispatch_get_main_queue()];
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
     [nc addObserver:self selector:@selector(enteredBackground) name:UIApplicationDidEnterBackgroundNotification object:nil];
@@ -116,7 +107,7 @@ static NSString *PVFold(NSString *s) {
 - (BOOL)shouldStayQuiet { return UIApplication.sharedApplication.applicationState == UIApplicationStateActive && !self.always; }
 - (NSArray<NSString *> *)recentLog { return [_log copy]; }
 - (void)note:(NSString *)line {
-    PVLog(@"autoreply: %@", line);
+    PVLog(@"autoreply: %@", [line hasPrefix:@"  "] ? line : @"step");   // the other lines name who wrote: only the list in the app has them
     dispatch_async(dispatch_get_main_queue(), ^{
         [self->_log insertObject:[NSString stringWithFormat:@"%@  %@", [NSDateFormatter localizedStringFromDate:[NSDate date] dateStyle:NSDateFormatterNoStyle timeStyle:NSDateFormatterShortStyle], line] atIndex:0];
         if (self->_log.count > 50) [self->_log removeLastObject];
@@ -293,13 +284,18 @@ static void PVWrappedWillPresent(id self, SEL _cmd, UNUserNotificationCenter *ce
                                  UNNotification *notification,
                                  void (^completionHandler)(UNNotificationPresentationOptions)) {
     NSString *ident = notification.request.identifier ?: @"";
-    if ([ident hasPrefix:@"pvbook."] || [ident hasPrefix:@"pv.test."]) {
+    if ([ident hasPrefix:@"pvbook."] || [ident hasPrefix:@"pv.test."] || [ident hasPrefix:@"pv.backup."]) {
         PVLog(@"notify: present local %@", [ident hasPrefix:@"pvbook."] ? @"appt" : @"test");
         if (completionHandler) {
             completionHandler(UNNotificationPresentationOptionBanner |
                               UNNotificationPresentationOptionList |
                               UNNotificationPresentationOptionSound);
         }
+        return;
+    }
+    // Silenced by the extension and about to be taken away again: never a strip on the screen.
+    if (notification.request.content.userInfo[@"pvquiet"]) {
+        if (completionHandler) completionHandler(UNNotificationPresentationOptionNone);
         return;
     }
     if ([ident hasPrefix:@"pv.msg."]) {
@@ -439,6 +435,7 @@ static BOOL PVIsGenericPushBody(NSString *body) { return PVIsGenericNotice(body)
 // connection) alive while it is in the background. Music in other apps keeps
 // playing; nothing shows on the lock screen.
 - (void)enteredBackground {
+    PVUNoticeFront(NO);
     _ticked = nil; _mute = 0;
     if (!self.keepAlive || [self inCall]) return;
     [self startSilence];
@@ -477,6 +474,8 @@ static BOOL PVIsGenericPushBody(NSString *body) { return PVIsGenericNotice(body)
 }
 - (void)becameActive {
     _honest = NO;
+    PVUNoticeFront(YES);
+    PVUWarmNotices();
     PVUNoticeAwake(NO);
     [self stopSilence];
     [PVAutoReply checkPermission];
@@ -575,19 +574,19 @@ static BOOL PVIsGenericPushBody(NSString *body) { return PVIsGenericNotice(body)
 
 #pragma mark - Replying
 
+/// {text, files}: what a message gets, nil for silence.
+- (NSDictionary *)answerFor:(NSString *)text {
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    NSDictionary *rule = PVReplyFind([d arrayForKey:PVReplyKeyRules], text);
+    if (rule) return @{ @"text": PVReplyText(rule), @"files": PVReplyFiles(rule) };
+    NSString *away = [d boolForKey:PVReplyKeyOnlyRules] ? nil : [d stringForKey:PVReplyKeyAway];
+    return away.length ? @{ @"text": away, @"files": @[] } : nil;
+}
 - (NSString *)replyForText:(NSString *)text {
-    NSString *msg = PVFold([text substringToIndex:MIN(text.length, (NSUInteger)4096)]);
-    NSString *best = nil; NSUInteger bestLen = 0;
-    for (NSDictionary *rule in [NSUserDefaults.standardUserDefaults arrayForKey:PVReplyKeyRules]) {
-        NSString *reply = rule[@"text"];
-        if (![reply isKindOfClass:NSString.class] || !reply.length) continue;
-        for (NSString *k in [rule[@"keywords"] componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@",;\n"]]) {
-            NSString *key = PVFold(k);
-            if (key.length <= 2) continue;
-            if ([msg containsString:key] && key.length > bestLen) { best = reply; bestLen = key.length; }
-        }
-    }
-    return best ?: [NSUserDefaults.standardUserDefaults stringForKey:PVReplyKeyAway];
+    NSDictionary *a = [self answerFor:text];
+    NSString *files = PVReplyContents(a);
+    if (!a) return @"Không trả lời: tin này không khớp từ khoá nào.";
+    return files.length ? [[a[@"text"] length] ? [a[@"text"] stringByAppendingString:@"\n\n"] : @"" stringByAppendingFormat:@"Gửi kèm: %@", files] : a[@"text"];
 }
 
 // Push notifications are tied to VNG's signing, so a re-signed Zalo gets none.
@@ -729,14 +728,20 @@ static BOOL PVZaloMuted(NSString *thread, BOOL group, id chat) {
         if (!self.enabled) return;
         if ([self shouldStayQuiet]) { [self note:[NSString stringWithFormat:@"%@ nhắn khi bạn đang mở Zalo nên không trả lời (đổi ở \"Trả lời cả khi đang mở Zalo\")", who]]; return; }
         if (![generation isEqual:([NSUserDefaults.standardUserDefaults stringForKey:@"pvar.cancelled"] ?: @"")]) return;
-        if ([self->_pending containsObject:thread]) return;
+        if ([self->_pending containsObject:thread]) { if (text.length) [self->_asked[thread] addObject:text]; return; }
         NSDictionary *last = [NSUserDefaults.standardUserDefaults dictionaryForKey:kLastReplied];
         double cooldown = [NSUserDefaults.standardUserDefaults doubleForKey:PVReplyKeyCooldown] * 60.0;
         double prev = [last[thread] doubleValue];
-        if (prev > 0 && [NSDate date].timeIntervalSince1970 - prev < cooldown) { [self note:@"  bỏ qua: đã trả lời người này gần đây"]; return; }
+        BOOL lately = prev > 0 && NSDate.date.timeIntervalSince1970 - prev < cooldown;
+        // A keyword has its written answer; everything else, and a second question, goes to the assistant.
+        if (PVAIAlone() && text.length && !PVBizInWorkingHours() && (lately || !PVReplyFind([NSUserDefaults.standardUserDefaults arrayForKey:PVReplyKeyRules], text))) {
+            [self assistant:chat thread:thread name:who text:text generation:generation lately:lately];
+            return;
+        }
+        if (lately) { [self note:@"  bỏ qua: đã trả lời người này gần đây"]; return; }
         if (PVBizInWorkingHours()) { [self note:@"  bỏ qua: đang trong giờ làm việc"]; return; }
-        NSString *reply = [self replyForText:text];
-        if (!reply.length) return;
+        NSDictionary *reply = [self answerFor:text];
+        if (!reply) { [self note:@"  bỏ qua: không khớp từ khoá nào"]; return; }
         [self->_pending addObject:thread];
         // Answer after a short, human pause.
         double delay = 4.0 + arc4random_uniform(4000) / 1000.0;
@@ -744,26 +749,64 @@ static BOOL PVZaloMuted(NSString *thread, BOOL group, id chat) {
             [self->_pending removeObject:thread];
             NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
             if (!self.enabled || ![generation isEqual:([defaults stringForKey:@"pvar.cancelled"] ?: @"")]) return;
-            if (![reply isEqual:[self replyForText:text]]) return;
+            if (![reply isEqual:[self answerFor:text]]) return;
             double latest = [[defaults dictionaryForKey:kLastReplied][thread] doubleValue];
             if (latest > 0 && NSDate.date.timeIntervalSince1970 - latest < [defaults doubleForKey:PVReplyKeyCooldown] * 60.0) return;
             if ([self shouldStayQuiet]) { [self note:@"  không gửi: bạn đang mở Zalo"]; return; }
             if (PVBizInWorkingHours()) return;
-            if ([self send:reply to:thread]) {
-                NSMutableDictionary *current = [[defaults dictionaryForKey:kLastReplied] mutableCopy] ?: [NSMutableDictionary dictionary];
-                current[thread] = @(NSDate.date.timeIntervalSince1970);
-                [defaults setObject:current forKey:kLastReplied];
-                NSString *name = PVGet(chat, @"displayname");
-                [self note:[NSString stringWithFormat:@"đã trả lời %@", [name isKindOfClass:NSString.class] && name.length ? name : thread]];
-            }
+            // Counted as answered before the first part leaves: nobody is to get it twice.
+            NSMutableDictionary *current = [[defaults dictionaryForKey:kLastReplied] mutableCopy] ?: [NSMutableDictionary dictionary];
+            current[thread] = @(NSDate.date.timeIntervalSince1970);
+            [defaults setObject:current forKey:kLastReplied];
+            NSString *name = PVGet(chat, @"displayname");
+            if (![name isKindOfClass:NSString.class]) name = @"";
+            PVReplySend([PVBook.shared fill:reply[@"text"] name:name], reply[@"files"], thread, NO, ^BOOL {
+                return self.enabled && [generation isEqual:([defaults stringForKey:@"pvar.cancelled"] ?: @"")] && ![self shouldStayQuiet];
+            }, ^(NSInteger sent, NSInteger of) {
+                if (sent) { [self note:[NSString stringWithFormat:of > sent ? @"đã trả lời %@, còn %ld mục không gửi được" : @"đã trả lời %@", name.length ? name : thread, (long)(of - sent)]]; return; }
+                [self note:@"  không gửi được"];
+                NSMutableDictionary *back = [[defaults dictionaryForKey:kLastReplied] mutableCopy];
+                [back removeObjectForKey:thread];
+                if (back) [defaults setObject:back forKey:kLastReplied];
+            });
+        });
+    });
+}
+
+// People write in pieces: what comes within ten seconds is answered as one. When the assistant has no
+// answer, the away message goes out as it would have without it.
+- (void)assistant:(id)chat thread:(NSString *)thread name:(NSString *)name text:(NSString *)text generation:(NSString *)generation lately:(BOOL)lately {
+    if (!_asked) _asked = [NSMutableDictionary dictionary];
+    _asked[thread] = [NSMutableArray arrayWithObject:text];
+    [_pending addObject:thread];
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    BOOL (^wanted)(void) = ^BOOL { return self.enabled && [generation isEqual:([d stringForKey:@"pvar.cancelled"] ?: @"")] && ![self shouldStayQuiet] && !PVBizInWorkingHours(); };
+    void (^over)(void) = ^{ [self->_pending removeObject:thread]; [self->_asked removeObjectForKey:thread]; };
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((8 + arc4random_uniform(3000) / 1000.0) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (!wanted()) { over(); return; }
+        NSArray *asked = [self->_asked[thread] copy];
+        PVAIAnswer(chat, thread, name, asked, ^(NSString *words, NSString *why) {
+            NSArray *all = [self->_asked[thread] copy];
+            over();
+            if (!wanted()) return;
+            if (why) [self note:[@"  AI không gửi: " stringByAppendingString:why]];
+            NSDictionary *away = words ? nil : [self answerFor:text];
+            if (!words && (lately || !away || [why isEqual:@"bạn đã tự trả lời"])) return;
+            NSMutableDictionary *current = [[d dictionaryForKey:kLastReplied] mutableCopy] ?: [NSMutableDictionary dictionary];
+            current[thread] = @(NSDate.date.timeIntervalSince1970);
+            [d setObject:current forKey:kLastReplied];
+            PVReplySend(words ?: [PVBook.shared fill:away[@"text"] name:name], words ? @[] : away[@"files"], thread, NO, wanted, ^(NSInteger sent, NSInteger of) {
+                [self note:sent ? [NSString stringWithFormat:words ? @"AI đã trả lời %@" : @"đã trả lời %@", name] : @"  không gửi được"];
+            });
+            // More was asked while the assistant was thinking.
+            if (words && all.count > asked.count)
+                [self assistant:chat thread:thread name:name text:[[all subarrayWithRange:NSMakeRange(asked.count, all.count - asked.count)] componentsJoinedByString:@"\n"] generation:generation lately:YES];
         });
     });
 }
 
 // Zalo's own path for a text typed in a chat: build the chat entities, then
 // store and queue them (E2EE threads included).
-- (BOOL)send:(NSString *)text to:(NSString *)thread { return [self sendText:text toThread:thread group:NO]; }
-
 - (BOOL)sendText:(NSString *)text toThread:(NSString *)thread group:(BOOL)group {
     if (!text.length || !thread.length) return NO;
     // 1. The path a message typed in a chat takes.

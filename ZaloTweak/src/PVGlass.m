@@ -71,6 +71,50 @@ static UIVisualEffect *PVGlassOfStyle(NSInteger style, UIColor *tint) {
 
 static UIVisualEffect *PVClearGlass(UIColor *tint) { return PVGlassOfStyle(1, tint); }
 
+#pragma mark - Liquid LS
+
+NSString *const PVLiquidLSKey = @"pvx.glass.ls";
+static int lsState = -1;
+static NSHashTable *looks;
+BOOL PVXLiquidLS(void) {
+    if (lsState < 0) lsState = [NSUserDefaults.standardUserDefaults boolForKey:PVLiquidLSKey];
+    return lsState == 1;
+}
+// The thin bright edge is what its glass is known by. A bar from side to side has none.
+void PVXLSEdge(UIView *glass) {
+    CGSize size = glass.bounds.size;
+    BOOL on = PVXLiquidLS() && size.width >= 16 && size.height >= 14 && size.width < (glass.window ?: UIApplication.sharedApplication.keyWindow).bounds.size.width - 3 && size.height < 420;
+    CGFloat width = on ? .8 : 0;
+    if (glass.layer.borderWidth != width) glass.layer.borderWidth = width;
+    if (on) glass.layer.borderColor = [UIColor colorWithWhite:1 alpha:glass.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark ? .36 : .58].CGColor;
+}
+@interface PVXSpring : NSObject
+@end
+@implementation PVXSpring
+static char springKey;
++ (void)down:(UIControl *)c {
+    if (!PVXLiquidLS() || c.bounds.size.height > 64 || c.bounds.size.width > 220 || !CGAffineTransformIsIdentity(c.transform) || UIAccessibilityIsReduceMotionEnabled()) return;
+    objc_setAssociatedObject(c,&springKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [UIView animateWithDuration:.15 delay:0 usingSpringWithDamping:.6 initialSpringVelocity:.9
+        options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState animations:^{ c.transform = CGAffineTransformMakeScale(1.08,1.08); } completion:nil];
+}
++ (void)up:(UIControl *)c {
+    if (!objc_getAssociatedObject(c,&springKey)) return;
+    objc_setAssociatedObject(c,&springKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [UIView animateWithDuration:.34 delay:0 usingSpringWithDamping:.52 initialSpringVelocity:.7
+        options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState animations:^{ c.transform = CGAffineTransformIdentity; } completion:nil];
+}
+@end
+void PVXBounce(UIView *view) {
+    static char asked;
+    if (![view isKindOfClass:UIControl.class] || [view isKindOfClass:UITextField.class] || [view isKindOfClass:UISwitch.class] || [view isKindOfClass:UISlider.class] ||
+        objc_getAssociatedObject(view,&asked)) return;
+    objc_setAssociatedObject(view,&asked,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    UIControl *c = (UIControl *)view;
+    [c addTarget:PVXSpring.class action:@selector(down:) forControlEvents:UIControlEventTouchDown | UIControlEventTouchDragEnter];
+    [c addTarget:PVXSpring.class action:@selector(up:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel | UIControlEventTouchDragExit];
+}
+
 static UIColor *PVAccent(void) {
     NSString *hex = [NSUserDefaults.standardUserDefaults stringForKey:@"pvx.accent"];
     unsigned v = 0;
@@ -101,6 +145,8 @@ typedef NS_ENUM(NSInteger, PVGlassKind) { PVGlassIncoming, PVGlassOutgoing, PVGl
 - (instancetype)initWithKind:(PVGlassKind)kind {
     if ((self = [super initWithFrame:CGRectZero])) {
         _kind = kind;
+        if (!looks) looks = NSHashTable.weakObjectsHashTable;
+        [looks addObject:self];
         self.userInteractionEnabled = NO;
         self.layer.cornerCurve = kCACornerCurveContinuous;
         self.layer.masksToBounds = YES;
@@ -128,19 +174,23 @@ typedef NS_ENUM(NSInteger, PVGlassKind) { PVGlassIncoming, PVGlassOutgoing, PVGl
 
 - (void)setRadius:(CGFloat)r { self.layer.cornerRadius = r; _glass.layer.cornerRadius = r; }
 
+- (void)restyle { _styled = 0; _effectShade = 0; [self setNeedsLayout]; }
 - (void)styleGlass:(BOOL)dark {
-    BOOL pill = _kind == PVGlassPill;
-    // Headers keep dark polarity so Zalo's white icons stay crisp; bubbles follow the app.
-    UIUserInterfaceStyle look = pill || dark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
-    UIColor *tint = pill ? [UIColor colorWithWhite:0 alpha:dark ? 0.08 : 0.14] : nil;
+    BOOL pill = _kind == PVGlassPill, ls = PVXLiquidLS();
+    // The shade under a header's white words is a plain layer. As the glass's own tint it came
+    // and went from frame to frame for half a second after a chat was opened: a recording shows
+    // the capsule light and dark by turns behind the chat's name, eight times in twelve frames.
+    // The list's search field, the same glass with next to no tint and no style forced on it,
+    // stands still in that recording, so this one is made the same way.
+    UIUserInterfaceStyle look = pill ? UIUserInterfaceStyleUnspecified : dark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
     [UIView performWithoutAnimation:^{
         self->_glass.overrideUserInterfaceStyle = look;
         // Setting a glass effect again replays its appear animation: the pills
         // blinked on every restyle. Set it only when it is missing or its shade changes.
-        NSInteger shadeKey = pill ? (dark ? 2 : 1) : 3;
+        NSInteger shadeKey = (pill ? 1 : 3) + (ls ? 10 : 0);
         if (!self->_glass.effect || self->_effectShade != shadeKey) {
             self->_effectShade = shadeKey;
-            self->_glass.effect = PVClearGlass(tint);   // bubbles and pills bend the picture
+            self->_glass.effect = PVClearGlass(nil);   // bubbles and pills bend the picture
         }
         // Clear glass lets a bright picture through; a light shade keeps names readable.
         BOOL shade = self->_kind == PVGlassIncoming && dark;
@@ -148,7 +198,7 @@ typedef NS_ENUM(NSInteger, PVGlassKind) { PVGlassIncoming, PVGlassOutgoing, PVGl
         self->_tint.backgroundColor = shade ? [UIColor colorWithWhite:0 alpha:0.18]
             : [PVAccent() colorWithAlphaComponent:dark ? 0.30 : 0.16];
     }];
-    self.backgroundColor = UIColor.clearColor;
+    self.backgroundColor = pill ? [UIColor colorWithWhite:0 alpha:ls ? (dark ? 0.25 : 0.35) : dark ? 0.10 : 0.16] : UIColor.clearColor;
     self.layer.borderWidth = 0;
 }
 - (void)setKind:(PVGlassKind)kind { if (_kind != kind) { _kind = kind; _styled = 0; [self setNeedsLayout]; } }
@@ -175,9 +225,18 @@ typedef NS_ENUM(NSInteger, PVGlassKind) { PVGlassIncoming, PVGlassOutgoing, PVGl
         _glass.frame = self.bounds;
         _tint.frame = _glass.contentView.bounds;
         _glass.layer.cornerRadius = self.layer.cornerRadius;
+        PVXLSEdge(_glass);
     }
 }
 @end
+
+void PVXLiquidLSChanged(void) {
+    lsState = -1;
+    PVLog(@"ui: liquid ls=%d", PVXLiquidLS());
+    for (PVGlassLook *look in looks.allObjects) [look restyle];
+    PVXRemakePanes();
+    PVXRefreshSurfaces();
+}
 
 #pragma mark - Bubbles
 
@@ -208,6 +267,15 @@ static BOOL PVInMessageCell(UIView *v) {
 
 static PVGlassLook *PVAttachGlass(UIButton *b, UIView *cell);
 static UIView *PVBubbleCellOf(UIButton *bubble);
+// A message that answers a story has two bubbles: the words, and over them a card with the
+// story's picture and title, which is a button of its own.
+static UIButton *PVStoryButton(UIView *cell) {
+    static SEL ask; static dispatch_once_t once;
+    dispatch_once(&once, ^{ ask = NSSelectorFromString(@"storyMenuButton"); });
+    if (![cell respondsToSelector:ask]) return nil;
+    UIButton *b = ((id (*)(id, SEL))objc_msgSend)(cell, ask);
+    return [b isKindOfClass:UIButton.class] ? b : nil;
+}
 
 // Zalo's picture leaves a strip free at the side of the sender (it once held the tail).
 // The glass filled the whole button and stood out past everything inside the bubble.
@@ -228,7 +296,13 @@ void PVGlassBubblePlan(id config) {
     UIEdgeInsets m = ((UIEdgeInsets (*)(id, SEL))objc_msgSend)(config, @selector(edgeInsets));
     if (MIN(MIN(m.top, m.bottom), MIN(m.left, m.right)) >= 0 && MAX(MAX(m.top, m.bottom), MAX(m.left, m.right)) <= 16) plannedMargin = m;
 }
+static char kCardMarginKey;                      // how far a card drawn by Zalo's server stands in from its button
 static CGRect PVBubbleBody(UIButton *b) {
+    NSValue *card = objc_getAssociatedObject(b, &kCardMarginKey);
+    if (card) {
+        CGRect in = UIEdgeInsetsInsetRect(b.bounds, card.UIEdgeInsetsValue);
+        if (in.size.width >= b.bounds.size.width * .7 && in.size.height >= 40) return in;
+    }
     UIEdgeInsets m = [objc_getAssociatedObject(b, &kBubbleMarginKey) UIEdgeInsetsValue];
     CGRect body = UIEdgeInsetsInsetRect(b.bounds, m);
     return body.size.width < 24 || body.size.height < 16 ? b.bounds : body;
@@ -304,12 +378,41 @@ static void PVInsertAtBack(UIView *host, UIView *v) {
 /// Cards (a photo with "Quét mã QR" under it, files, links) paint their own
 /// solid panels over the bubble, which hid the glass. Clear the neutral ones
 /// that sit inside the bubble, and remember them so they can be put back.
-static char kFillKey, kFillsKey;
+static char kFillKey, kFillsKey, kEdgeKey, kEdgeLayerKey;
+// Such a card has a thin dark outline of its own. On the glass it was a black frame inside the
+// bright one.
+static BOOL PVDropEdge(UIView *v) {
+    BOOL done = NO;
+    if (v.layer.borderWidth > 0) {
+        objc_setAssociatedObject(v, &kEdgeKey, @(v.layer.borderWidth), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        v.layer.borderWidth = 0;
+        done = YES;
+    }
+    // Its border, the outline outside that and the shadow are three layers of one view.
+    NSMutableArray<CALayer *> *gone = [NSMutableArray array];
+    for (CALayer *layer in v.layer.sublayers) {
+        NSString *name = NSStringFromClass(layer.class);
+        if (layer.hidden || [layer.delegate isKindOfClass:UIView.class] || (![name containsString:@"Border"] && ![name containsString:@"BoxShadow"])) continue;
+        [CATransaction begin]; [CATransaction setDisableActions:YES];
+        layer.hidden = YES;
+        [CATransaction commit];
+        [gone addObject:layer];
+    }
+    if (gone.count) {
+        [gone addObjectsFromArray:objc_getAssociatedObject(v, &kEdgeLayerKey) ?: @[]];
+        objc_setAssociatedObject(v, &kEdgeLayerKey, gone, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        done = YES;
+    }
+    return done;
+}
+extern void PVXGlassCardParts(UIView *card);
 static void PVClearFills(UIView *v, UIButton *b, NSHashTable *cleared, int depth) {
     for (UIView *sub in v.subviews) {
         if (sub.hidden || [sub isKindOfClass:PVGlassLook.class]) continue;
         UIColor *color = sub.backgroundColor;
         CGFloat r = 0, g = 0, bl = 0, a = 0;
+        if ([NSStringFromClass(sub.class) hasPrefix:@"ZINSIOS"] && sub.bounds.size.width >= b.bounds.size.width * .75 && sub.bounds.size.height >= b.bounds.size.height * .6 &&
+            PVDropEdge(sub)) [cleared addObject:sub];
         if (color && [[color resolvedColorWithTraitCollection:sub.traitCollection] getRed:&r green:&g blue:&bl alpha:&a] &&
             a > .6 && MAX(r, MAX(g, bl)) - MIN(r, MIN(g, bl)) < .14) {
             CGRect f = [sub convertRect:sub.bounds toView:b];
@@ -333,16 +436,36 @@ static void PVRestoreFills(UIButton *b) {
     for (UIView *v in cleared.allObjects) {
         UIColor *color = objc_getAssociatedObject(v, &kFillKey);
         if (color) v.backgroundColor = color;
+        NSNumber *edge = objc_getAssociatedObject(v, &kEdgeKey);
+        if (edge) { v.layer.borderWidth = edge.doubleValue; objc_setAssociatedObject(v, &kEdgeKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+        for (CALayer *layer in (NSArray *)objc_getAssociatedObject(v, &kEdgeLayerKey)) layer.hidden = NO;
+        objc_setAssociatedObject(v, &kEdgeLayerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     [cleared removeAllObjects];
+}
+// The card itself, where it is narrower than the row it is sent in: the glass takes its shape and
+// not that of the whole row, which went from one edge of the screen to the other.
+static BOOL PVCardMargin(UIView *in, UIView *host, NSHashTable *cleared, UIEdgeInsets *margin) {
+    CGSize all = host.bounds.size;
+    CGRect best = CGRectZero;
+    for (UIView *v in cleared.allObjects) {
+        if (v.hidden || !v.window || ![v isDescendantOfView:in] || ![NSStringFromClass(v.class) hasPrefix:@"ZINSIOS"]) continue;
+        CGRect f = [v convertRect:v.bounds toView:host];
+        if (f.size.width < all.width * .75 || f.size.width > all.width - 8 || f.size.height < all.height * .75 || f.origin.x < 0 || f.origin.y < -1 ||
+            CGRectGetMaxX(f) > all.width + 1 || CGRectGetMaxY(f) > all.height + 1) continue;
+        if (f.size.width * f.size.height > best.size.width * best.size.height) best = f;
+    }
+    if (CGRectIsEmpty(best)) return NO;
+    *margin = UIEdgeInsetsMake(MAX(0, best.origin.y), best.origin.x, MAX(0, all.height - CGRectGetMaxY(best)), MAX(0, all.width - CGRectGetMaxX(best)));
+    return YES;
 }
 
 static UIView *PVBubbleCellOf(UIButton *bubble) {
     UIView *cell = bubble.superview;
     for (int i = 0; cell && i < 5; i++, cell = cell.superview) {
         if (!PVIsBubbleCell(cell)) continue;
-        return [cell respondsToSelector:@selector(menuButton)] &&
-            ((id (*)(id, SEL))objc_msgSend)(cell, @selector(menuButton)) == bubble ? cell : nil;
+        if ([cell respondsToSelector:@selector(menuButton)] && ((id (*)(id, SEL))objc_msgSend)(cell, @selector(menuButton)) == bubble) return cell;
+        return PVStoryButton(cell) == bubble ? cell : nil;
     }
     return nil;
 }
@@ -386,6 +509,7 @@ static void PVGlassCard(UIView *cell) {
             objc_setAssociatedObject(card, &cardFillsKey, cleared, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
         PVClearFills(card, (UIButton *)card, cleared, 10);
+        PVXGlassCardParts(card);
         PVGlassLook *g = objc_getAssociatedObject(card, &cardKey);
         if (!g) {
             g = [[PVGlassLook alloc] initWithKind:PVGlassIncoming];
@@ -395,7 +519,10 @@ static void PVGlassCard(UIView *cell) {
         }
         [UIView performWithoutAnimation:^{
             if (g.superview != card) PVInsertAtBack(card, g);
-            g.frame = card.bounds;
+            UIEdgeInsets margin = UIEdgeInsetsZero;
+            PVCardMargin(card, card, cleared, &margin);
+            CGRect body = UIEdgeInsetsInsetRect(card.bounds, margin);
+            if (!CGRectEqualToRect(g.frame, body)) g.frame = body;
             [g setRadius:16];
         }];
         return;
@@ -438,10 +565,16 @@ static void PVGlassNameCard(UIView *cell, UIButton *b, BOOL on) {
         }
 }
 
+static void PVGlassBubbleOne(UIView *cell, UIButton *b);
 void PVGlassBubbleCell(UIView *cell) {
+    UIButton *story = PVStoryButton(cell);
+    if (story.superview) PVGlassBubbleOne(cell, story);
     if (![cell respondsToSelector:@selector(menuButton)]) return;
     UIButton *b = ((id (*)(id, SEL))objc_msgSend)(cell, @selector(menuButton));
     if (![b isKindOfClass:UIButton.class]) return;
+    PVGlassBubbleOne(cell, b);
+}
+static void PVGlassBubbleOne(UIView *cell, UIButton *b) {
     PVGlassLook *g = objc_getAssociatedObject(b, &kBubbleBackKey);
     BOOL want = PVGlassBubblesOn() && PVIsBubbleCell(cell) && !PVXPlainLook(cell,YES);
     // Outside ordinary messages the button is only known to sit behind the words
@@ -486,6 +619,16 @@ void PVGlassBubbleCell(UIView *cell) {
     // The cell, not just the bubble: a card's panel can be the bubble's sibling.
     if (!b.hidden && b.alpha > .05 && b.bounds.size.height >= 24)
         PVClearFills(cell, b, cleared, template ? 10 : 4);   // template cards nest deeply
+    if (template) PVXGlassCardParts(cell);
+    if (template || objc_getAssociatedObject(b, &kCardMarginKey)) {
+        UIEdgeInsets margin;
+        BOOL inside = template && PVCardMargin(cell, b, cleared, &margin);
+        NSValue *now = inside ? [NSValue valueWithUIEdgeInsets:margin] : nil, *was = objc_getAssociatedObject(b, &kCardMarginKey);
+        if (now != was && ![now isEqual:was]) {
+            objc_setAssociatedObject(b, &kCardMarginKey, now, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            PVAttachGlass(b, cell);
+        }
+    }
     PVGlassNameCard(cell, b, YES);
     if (b.currentBackgroundImage) {
         static dispatch_once_t left;
@@ -569,6 +712,50 @@ void PVGlassReorderHeader(UIView *background) {
     UIView *content = PVBarContent(bar);
     if (content && content.superview == pane.superview) PVOrderChatPane(pane,content);
 }
+// From one header to the other in one frame, glass gone here and new glass there, is what the eye
+// took for a blink. The long capsule now grows out of the search field when a chat opens and
+// draws in to it when the chat closes. Only the layers move: whatever is laid out meanwhile
+// finds everything at its place already.
+static NSHashTable<UIView *> *headerGlass;
+static char kStayKey;                 // until when the chat's capsule is still drawing in
+static const CFTimeInterval kGlide = .24;
+static BOOL PVBarStays(UIView *pane) {
+    return pane && !pane.hidden && CACurrentMediaTime() < [objc_getAssociatedObject(pane,&kStayKey) doubleValue];
+}
+static void PVGlide(UIView *pane, CGRect from, CGRect to, BOOL hold) {
+    if (from.size.width < 20 || to.size.width < 20) return;
+    CAMediaTimingFunction *ease = [CAMediaTimingFunction functionWithControlPoints:.25 :.8 :.25 :1];
+    void (^move)(CALayer *, CGRect, CGRect) = ^(CALayer *layer, CGRect a, CGRect b) {
+        CABasicAnimation *size = [CABasicAnimation animationWithKeyPath:@"bounds.size.width"], *place = [CABasicAnimation animationWithKeyPath:@"position.x"];
+        size.fromValue = @(a.size.width); size.toValue = @(b.size.width);
+        place.fromValue = @(CGRectGetMidX(a)); place.toValue = @(CGRectGetMidX(b));
+        for (CABasicAnimation *one in @[size,place]) {
+            one.duration = kGlide; one.timingFunction = ease;
+            if (hold) { one.fillMode = kCAFillModeForwards; one.removedOnCompletion = NO; }   // until it is hidden
+        }
+        [layer addAnimation:size forKey:@"pvGlideWidth"];
+        [layer addAnimation:place forKey:@"pvGlidePlace"];
+    };
+    move(pane.layer,from,to);
+    CGRect a = CGRectMake(0,0,from.size.width,1), b = CGRectMake(0,0,to.size.width,1);
+    for (UIView *glass in pane.subviews) if ([glass isKindOfClass:UIVisualEffectView.class]) move(glass.layer,a,b);   // its edge goes along
+}
+static void PVGlideEnd(UIView *pane) {
+    objc_setAssociatedObject(pane,&kStayKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSMutableArray<UIView *> *all = [NSMutableArray arrayWithObject:pane];
+    [all addObjectsFromArray:pane.subviews];
+    for (UIView *v in all) { [v.layer removeAnimationForKey:@"pvGlideWidth"]; [v.layer removeAnimationForKey:@"pvGlidePlace"]; }
+}
+// The list's search glass on this header, or none.
+static UIView *PVListCapsule(UINavigationBar *bar) {
+    CGFloat y = CGRectGetMidY([bar convertRect:bar.bounds toView:nil]);
+    for (UIView *pane in headerGlass.allObjects) {
+        if (pane.hidden || !pane.window || pane.window != bar.window || pane.bounds.size.width < 140) continue;
+        CGRect at = [pane convertRect:pane.bounds toView:nil];
+        if (fabs(CGRectGetMidY(at)-y) < 16 && at.origin.x >= -1 && CGRectGetMaxX(at) <= bar.window.bounds.size.width+1) return pane;
+    }
+    return nil;
+}
 // The navigation bar stays from screen to screen. The chat used to show whatever
 // capsule the message list had left on it, which the list takes away again
 // whenever it reloads while the chat is open.
@@ -577,9 +764,15 @@ void PVGlassChatBar(UIViewController *vc) {
     if (!nav || vc.parentViewController != nav) return;
     UINavigationBar *bar = nav.navigationBar;
     PVGlassLook *pane = objc_getAssociatedObject(bar, &kChatBarKey);
-    BOOL want = PVGlassHeaderOn() && PVClearGlass(nil) && (PVIsChat(nav.topViewController) || PVXChatLeaving(nav)) && !bar.hidden && !PVXPlainLook(bar,YES) &&
+    BOOL want = PVGlassHeaderOn() && PVClearGlass(nil) && (PVIsChat(nav.topViewController) || PVXChatHeld(nav)) && !bar.hidden && !PVXPlainLook(bar,YES) &&
                 bar.bounds.size.height >= 36 && !UIAccessibilityIsReduceTransparencyEnabled();
-    if (!want) { pane.hidden = YES; return; }
+    if (!want) { if (!PVBarStays(pane)) pane.hidden = YES; return; }
+    BOOL slides = nav.transitionCoordinator.isAnimated && !nav.transitionCoordinator.isInteractive && PVIsChat(nav.topViewController);
+    BOOL fresh = !pane || pane.hidden || !pane.window;
+    if (pane && objc_getAssociatedObject(pane,&kStayKey) && PVIsChat(nav.topViewController)) PVGlideEnd(pane);   // opened again at once
+    UIView *field = fresh && slides && !UIAccessibilityIsReduceMotionEnabled() ? PVListCapsule(bar) : nil;
+    CGRect fieldAt = field ? [field convertRect:field.bounds toView:nil] : CGRectZero;
+    if (fresh && slides) PVXFilmHeader(nav,YES);
     // Below the words and buttons: under Zalo's own bar when it has one.
     UIView *content = PVBarContent(bar);
     UIView *back = content ? nil : PVBarBackground(bar);
@@ -613,8 +806,52 @@ void PVGlassChatBar(UIViewController *vc) {
         if (content) PVHideListPanes(content, 3);
     }];
     pane.hidden = NO;
+    if (field && pane.superview) PVGlide(pane,[pane.superview convertRect:fieldAt fromView:nil],pane.frame,NO);
     static BOOL said;
     if (!said) { said = YES; PVLog(@"ui: cover chatbar=%@ own=%d back=%d", NSStringFromClass(host.class), content != nil, back != nil); }
+}
+
+// A chat closes: its capsule stays for the moment it takes to draw in to the search field.
+BOOL PVGlassBarStay(UINavigationBar *bar) {
+    UIView *pane = objc_getAssociatedObject(bar,&kChatBarKey);
+    if (!pane.window || pane.hidden || UIAccessibilityIsReduceMotionEnabled()) return NO;
+    objc_setAssociatedObject(pane,&kStayKey,@(CACurrentMediaTime()+kGlide),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return YES;
+}
+void PVGlassBarGive(UINavigationBar *bar, UIView *field, NSArray<UIView *> *discs) {
+    UIView *pane = objc_getAssociatedObject(bar,&kChatBarKey);
+    if (!field.window || !pane.superview || pane.hidden) { if (pane) PVGlideEnd(pane); return; }
+    CGRect to = [pane.superview convertRect:[field convertRect:field.bounds toView:nil] fromView:nil];
+    PVGlide(pane,pane.frame,to,YES);
+    // The field's own glass is there already, unseen, and is shown when the other has arrived.
+    CABasicAnimation *wait = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    wait.fromValue = wait.toValue = @0;
+    wait.duration = kGlide-.03;
+    [field.layer addAnimation:wait forKey:@"pvGlideWait"];
+    for (UIView *disc in discs) {
+        CABasicAnimation *grow = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
+        grow.fromValue = @.3; grow.toValue = @1; grow.duration = kGlide;
+        grow.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+        [disc.layer addAnimation:grow forKey:@"pvGlideGrow"];
+    }
+    __weak UIView *weak = pane;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(kGlide*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        UIView *gone = weak;
+        if (!gone || !objc_getAssociatedObject(gone,&kStayKey)) return;   // a chat has it again
+        gone.hidden = YES;
+        PVGlideEnd(gone);
+    });
+}
+// "C4x432": the chat's capsule, "L12x300": the list's, "d2": round ones.
+NSString *PVGlassBarState(UINavigationBar *bar) {
+    UIView *pane = objc_getAssociatedObject(bar,&kChatBarKey), *field = PVListCapsule(bar);
+    NSMutableString *out = [NSMutableString string];
+    if (pane.window && !pane.hidden) [out appendFormat:@"C%.0fx%.0f",MAX(0,[pane convertPoint:CGPointZero toView:nil].x),pane.bounds.size.width];
+    if (field) [out appendFormat:@"L%.0fx%.0f",MAX(0,[field convertPoint:CGPointZero toView:nil].x),field.bounds.size.width];
+    int discs = 0;
+    for (UIView *disc in headerGlass.allObjects) if (disc != field && !disc.hidden && disc.window && disc.window == bar.window && disc.bounds.size.width < 60) discs++;
+    [out appendFormat:@"d%d",discs];
+    return out;
 }
 
 #pragma mark - Header buttons
@@ -691,6 +928,7 @@ static void PVCollect(UIView *v, UIWindow *w, CGFloat top, BOOL inGlass, NSMutab
         }
         if (PVHasGlassInside(v, 0)) return;
         if (PVSearchPromptIcon(v)) return;
+        PVXBounce(v);
         [out addObject:(UIControl *)v];
         return;
     }
@@ -724,7 +962,6 @@ static CGRect PVGlyphRect(UIControl *c) {
 // fades and leaves with the button and cannot drift from it or stay behind.
 // A header that already is one long capsule takes no second layer of glass:
 // round discs and field capsules inside it looked stacked on one another.
-static NSHashTable<UIView *> *headerGlass;
 void PVGlassNoteHeader(UIView *pane) {
     if (!headerGlass) headerGlass = NSHashTable.weakObjectsHashTable;
     [headerGlass addObject:pane];
@@ -796,7 +1033,7 @@ CGRect PVGlassGlyphRect(UIControl *control) { return PVGlyphRect(control); }
 void PVGlassDropDiscs(UIView *v) {
     for (UIView *child in v.subviews.copy) {
         if (child.tag == kPillTag) {
-            if ([child.accessibilityIdentifier isEqualToString:@"PVChatHeaderGlass"]) { child.hidden = YES; continue; }
+            if ([child.accessibilityIdentifier isEqualToString:@"PVChatHeaderGlass"]) { if (!PVBarStays(child)) child.hidden = YES; continue; }
             PVRestoreControls(child);
             [child removeFromSuperview];
             continue;
@@ -882,8 +1119,9 @@ void PVGlassPrune(void) {
 }
 
 void PVGlassHeader(UIViewController *vc) {
+    if ([NSStringFromClass(vc.class) isEqualToString:@"PVKeepViewer"]) return;   // its buttons are glass already
     PVGlassChatBar(vc);
-    if (PVXChatLeaving(vc.navigationController)) return;   // the header is still the chat's
+    if (PVXChatHeld(vc.navigationController)) return;   // the header is still the chat's
     PVGlassPrune();
     if (PVIsViewer(vc)) { PVGlassViewer(vc,NO); return; }
     NSMutableSet<PVGlassLook *> *pills = objc_getAssociatedObject(vc, &kPillsKey);

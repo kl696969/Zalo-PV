@@ -28,5 +28,27 @@ FOUNDATION_EXPORT void PVCallEnding(void);
 /// What happens to a call's sound and picture from outside, one log line each: words and
 /// numbers in a fixed shape, no names. Nothing is written when no call is near.
 FOUNDATION_EXPORT void PVCallNote(NSString *what, long code);
+/// A call Zalo gave to iOS: only such a one may be closed for it.
+FOUNDATION_EXPORT void PVCallKnown(NSUUID *uuid);
+/// Zalo's news of the speaker and microphone. Starts the sound again when it is really gone.
+FOUNDATION_EXPORT void PVCallSoundFault(long code);
 /// One line in the log for a step of a call: no name, no number.
 FOUNDATION_EXPORT void PVCallStep(NSString *step);
+/// Under a name shared with other apps Zalo is registered with iOS only while it has a call.
+FOUNDATION_EXPORT CXProvider *PVCallProvider(void);
+FOUNDATION_EXPORT BOOL PVCallsLent(void);
+FOUNDATION_EXPORT BOOL PVCallsTakeBack(void);    // YES: registered anew just now
+FOUNDATION_EXPORT void PVCallsRegistered(void);
+FOUNDATION_EXPORT BOOL PVCallIsOurs(NSUUID *uuid);   // main thread; iOS lists other apps' calls too
+/// The connected call has a picture.
+FOUNDATION_EXPORT BOOL PVCallHasVideo(void);
+FOUNDATION_EXPORT BOOL PVCallTalking(void);     // connected as Zalo knows it, whatever iOS still lists
+/// Writes where the main thread stands to the log. From another thread, when it does not answer.
+FOUNDATION_EXPORT void PVMainTrace(void);
+/// Signed under a name that other apps of the certificate go by too.
+FOUNDATION_EXPORT BOOL PVCallsShareName(void);
+/// Zalo itself says that a call is connected.
+/// Asked by Zalo's own set-up. NO: it leaves iOS's call service alone.
+FOUNDATION_EXPORT BOOL PVCallsMayRegister(void);
+/// Zalo is open in front of the user. Any thread.
+FOUNDATION_EXPORT BOOL PVAppInFront(void);

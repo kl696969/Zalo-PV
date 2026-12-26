@@ -9,6 +9,7 @@
 
 #import "PVTile.h"
 #import "PVMedia.h"
+#import "PVOriginal.h"
 #import "PVUtility.h"
 #include <malloc/malloc.h>
 #import "PVAlbum.h"
@@ -846,13 +847,14 @@ static void PVModelURLs(void *obj, int depth, NSMutableArray<NSURL *> *out, NSMu
 }
 - (void)viewWillAppear:(BOOL)a { [super viewWillAppear:a]; _items = PVMedia.shared.recentVideos; [self.tableView reloadData]; }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 2; }
-- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return s == 0 ? 4 : MAX(1, (NSInteger)_items.count); }
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return s == 0 ? 5 : MAX(1, (NSInteger)_items.count); }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s { return s == 0 ? @"Story, ảnh, video Nhật ký" : @"Video vừa xem trong Zalo"; }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
-    if (s == 0) return @"Gửi nét nhất: ảnh và video luôn gửi ở mức cao nhất tài khoản được dùng: HD, hoặc bản gốc nếu tài khoản có gói zCloud trả phí. Muốn gửi đúng bản gốc mà không có gói, hãy gửi ảnh dưới dạng tệp. Khi xem Story, ảnh hay video toàn màn hình sẽ có nút ⬇︎ để tải về Ảnh. Xem Story ẩn danh: người đăng không thấy bạn trong danh sách đã xem (bật trước khi mở Story; lượt xem đã gửi trước đó không gỡ được).";
+    if (s == 0) return @"Bật để ưu tiên Gốc trong album chat khi Zalo cho phép. Nếu tài khoản chưa có quyền gửi Gốc, album dùng HD. Ép gửi ảnh gốc: Zalo HD thu ảnh còn 2560 điểm ảnh; bật mục này thì ảnh giữ đủ độ phân giải của máy và gần như không nén, vẫn hiện là ảnh trong chat. Người nhận mở ảnh rồi chọn HD để xem bản lớn. Gửi lâu hơn và tốn dữ liệu hơn. Cần đúng từng byte thì dùng nút cặp, Gửi ảnh gốc (dạng tệp). Khi xem Story, ảnh hay video toàn màn hình sẽ có nút ⬇︎ để tải về Ảnh. Xem Story ẩn danh: người đăng không thấy bạn trong danh sách đã xem (bật trước khi mở Story; lượt xem đã gửi trước đó không gỡ được).";
     return @"Kiểm tra thời gian và nguồn trước khi chọn. Danh sách gần đây có thể chứa clip tải trước. Nút Tệp cho phép chọn video gốc để lưu vào Ảnh.";
 }
 - (void)safariToggled:(UISwitch *)sw { [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:PVLinkKeySafari]; }
+- (void)filesToggled:(UISwitch *)sw { PVOriginal.fullPhotos = sw.on; }
 - (void)originalToggled:(UISwitch *)sw { [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:PVMediaKeyOriginal]; }
 - (void)anonToggled:(UISwitch *)sw { [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:PVStoryKeyAnon]; }
 - (void)saveToggled:(UISwitch *)sw { [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:PVMediaKeySave]; }
@@ -863,6 +865,17 @@ static void PVModelURLs(void *obj, int depth, NSMutableArray<NSURL *> *out, NSMu
     c.detailTextLabel.textColor = UIColor.secondaryLabelColor;
     c.imageView.tintColor = PVBizOrange();
     if (ip.section == 0 && ip.row == 3) {
+        c.textLabel.text = @"Ép gửi ảnh gốc";
+        c.detailTextLabel.numberOfLines = 0;
+        c.detailTextLabel.text = @"Gửi thành ảnh, đủ độ phân giải, không cần zCloud";
+        c.imageView.image = PVTile(@"photo.stack.fill");
+        UISwitch *sw = [UISwitch new]; sw.onTintColor = PVBizOrange();
+        sw.on = PVOriginal.fullPhotos;
+        [sw addTarget:self action:@selector(filesToggled:) forControlEvents:UIControlEventValueChanged];
+        c.accessoryView = sw; c.selectionStyle = UITableViewCellSelectionStyleNone;
+        return c;
+    }
+    if (ip.section == 0 && ip.row == 4) {
         c.textLabel.text = @"Mở link bằng Safari";
         c.detailTextLabel.text = @"Link web ngoài mở ra Safari, trang của Zalo vẫn mở trong app";
         c.imageView.image = PVTile(@"safari.fill");
@@ -873,8 +886,10 @@ static void PVModelURLs(void *obj, int depth, NSMutableArray<NSURL *> *out, NSMu
         return c;
     }
     if (ip.section == 0 && ip.row == 2) {
-        c.textLabel.text = @"Gửi ảnh, video nét nhất";
-        c.detailTextLabel.text = @"HD. Bản gốc cần gói zCloud trả phí";
+        c.textLabel.text = @"Ưu tiên Gốc · zCloud";
+        c.detailTextLabel.numberOfLines = 0;
+        c.detailTextLabel.text = [PVOriginal cloudAvailable] ? @"Album hỗ trợ gửi Gốc khi bật" :
+            @"Album chỉ có HD. Dùng nút cặp để gửi tệp gốc.";
         c.imageView.image = PVTile(@"photo.badge.checkmark");
         UISwitch *sw = [UISwitch new]; sw.onTintColor = PVBizOrange();
         sw.on = PVMedia.shared.sendOriginal;

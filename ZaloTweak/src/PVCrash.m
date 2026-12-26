@@ -52,6 +52,10 @@ NSString *PVCrashLine(NSDictionary *report) {
 
 static NSUncaughtExceptionHandler *gBefore;
 static void uncaught(NSException *e) {
+    // The other logger of the mod puts itself in front later and calls this one again.
+    static BOOL been;
+    if (been) return;
+    been = YES;
     NSMutableString *line = [NSMutableString stringWithFormat:@"%@ crash: exception=%@ at", PVLogStamp(NSDate.date), plain(e.name, 60)];
     int n = 0;
     for (NSNumber *a in e.callStackReturnAddresses) {

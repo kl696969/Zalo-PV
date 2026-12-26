@@ -2,6 +2,37 @@
 #import <objc/runtime.h>
 
 #import "Header.h"
+#include <dlfcn.h>
+
+// A second way to what this process may use. LSBundleProxy asks another process of iOS's
+// that does not always answer in an extension woken by a push, above all just after an
+// installation. The kernel knows the entitlements itself, and NSFileManager's own method
+// (kept here before Zalỏ redirects it) knows where a granted group's folder is.
+static NSURL *(*gOwnContainer)(id, SEL, NSString *);
+__attribute__((constructor(101))) static void zcKeepOwnContainer(void) {
+	gOwnContainer = (NSURL *(*)(id, SEL, NSString *))class_getMethodImplementation(NSFileManager.class,
+	    @selector(containerURLForSecurityApplicationGroupIdentifier:));
+}
+static id zcEntitlement(NSString *name) {
+	typedef CFTypeRef (*CreateTask)(CFAllocatorRef);
+	typedef CFTypeRef (*CopyValue)(CFTypeRef, CFStringRef, CFErrorRef *);
+	CreateTask create = (CreateTask)dlsym(RTLD_DEFAULT, "SecTaskCreateFromSelf");
+	CopyValue copy = (CopyValue)dlsym(RTLD_DEFAULT, "SecTaskCopyValueForEntitlement");
+	CFTypeRef task = create && copy ? create(kCFAllocatorDefault) : NULL;
+	if (!task) return nil;
+	id value = CFBridgingRelease(copy(task, (__bridge CFStringRef)name, NULL));
+	CFRelease(task);
+	return value;
+}
+NSDictionary *zcOwnEntitlements(void) {
+	NSMutableDictionary *all = [NSMutableDictionary dictionary];
+	for (NSString *name in @[ @"com.apple.security.application-groups", @"keychain-access-groups", @"application-identifier",
+	                          @"com.apple.developer.team-identifier" ]) {
+		id value = zcEntitlement(name);
+		if (value) all[name] = value;
+	}
+	return all.count ? all : nil;
+}
 
 BOOL createDirectoryIfNotExists(NSString *path) {
 	NSFileManager *fileManager = [NSFileManager defaultManager];
@@ -120,13 +151,12 @@ NSURL *getAppGroupPathIfExists() {
 		PILog(@"fetching app group path...");
 
 		LSBundleProxy *bundleProxy = [objc_getClass("LSBundleProxy") bundleProxyForCurrentProcess];
-		if (!bundleProxy) {
-			PILog(@"failed to retrieve LSBundleProxy for the current process");
-			return nil;
-		}
-
 		NSDictionary *entitlements = bundleProxy.entitlements;
-		if (!entitlements || ![entitlements isKindOfClass:[NSDictionary class]]) {
+		if (![entitlements isKindOfClass:[NSDictionary class]] || !entitlements[@"com.apple.security.application-groups"]) {
+			PILog(@"no entitlements from LSBundleProxy, asking the kernel");
+			entitlements = zcOwnEntitlements();
+		}
+		if (!entitlements) {
 			PILog(@"failed to retrieve entitlements");
 			return nil;
 		}
@@ -180,10 +210,7 @@ NSURL *getAppGroupPathIfExists() {
 		PILog(@"app group candidates (sorted): %@", candidates);
 
 		NSDictionary *appGroupsPaths = bundleProxy.groupContainerURLs;
-		if (!appGroupsPaths || ![appGroupsPaths isKindOfClass:[NSDictionary class]]) {
-			PILog(@"failed to retrieve group container URLs");
-			return nil;
-		}
+		if (![appGroupsPaths isKindOfClass:[NSDictionary class]]) appGroupsPaths = nil;
 
 		for (NSString *appGroupName in candidates) {
 			NSURL *ourAppGroupURL = appGroupsPaths[appGroupName];
@@ -196,6 +223,17 @@ NSURL *getAppGroupPathIfExists() {
 			PILog(@"app group path: %@", cachedAppGroupPath.path);
 			break;
 		}
+
+		// Only when that gave nothing at all: ask for the folders directly. The one the app
+		// uses holds Zalỏ's own file, so both keep to the same group.
+		NSURL *any = nil;
+		for (NSString *appGroupName in cachedAppGroupPath || !gOwnContainer ? @[] : candidates) {
+			NSURL *at = gOwnContainer(NSFileManager.defaultManager, @selector(containerURLForSecurityApplicationGroupIdentifier:), appGroupName);
+			if (!at) continue;
+			if (!any) any = at;
+			if ([NSFileManager.defaultManager fileExistsAtPath:[at URLByAppendingPathComponent:@"zalopv-shown.plist"].path]) { any = at; break; }
+		}
+		if (any) cachedAppGroupPath = any;
 
 		if (!cachedAppGroupPath) {
 			PILog(@"none of the %lu app group candidates resolved to a container URL",
@@ -245,7 +283,7 @@ static NSDictionary *fbpProcessEntitlements(void) {
 		if ([entitlements isKindOfClass:[NSDictionary class]] && entitlements.count > 0) {
 			cached = entitlements;
 		}
-		return cached;
+		return cached ?: zcOwnEntitlements();
 	}
 }
 

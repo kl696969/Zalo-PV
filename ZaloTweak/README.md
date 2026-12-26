@@ -1,6 +1,6 @@
 # Zalỏ Business (dylib tiêm vào IPA Zalo gốc)
 
-Tiêm vào IPA Zalo gốc đã giải mã (261202.1). Tên trên màn hình chính "Zalỏ", trong ứng dụng "Zalỏ Business", mã gói gốc `vn.com.vng.zingalo`, biểu tượng Z kèm cặp hồ sơ.
+Tiêm vào IPA Zalo gốc đã giải mã (261202.2). Tên trên màn hình chính "Zalỏ", trong ứng dụng "Zalỏ Business", mã gói gốc `vn.com.vng.zingalo`, biểu tượng Z kèm cặp hồ sơ.
 Mở menu: nút "Zalỏ" ở tab Cá nhân (`ZSTabMeViewController`), giữ lâu thanh tab (`ZaloTabBarViewController.tabBar`), thẻ "Zalỏ Business" đầu màn Cài đặt của Zalo (`SettingUI40TableViewController`), giữ lâu thanh tab (`UITabBar`), chạm 2 lần bằng 3 ngón, hoặc nút tròn cam trong khung chat.
 
 ## Bán hàng

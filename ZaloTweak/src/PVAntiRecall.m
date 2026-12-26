@@ -11,6 +11,7 @@
 #import "PVAntiRecall.h"
 #import "PVUtility.h"
 #import "PVKeep.h"
+#import "../../ZaloCompat/PVPushMedia.h"
 #import <LocalAuthentication/LocalAuthentication.h>
 #import "PVBook.h"
 #import "PVBookUI.h"
@@ -112,7 +113,7 @@ static BOOL PVIsRecalled(id e) {
 }
 
 - (void)start {
-    [NSUserDefaults.standardUserDefaults registerDefaults:@{ PVRecallKeyEnabled: @YES, PVRecallKeyDays: @7, PVRecallKeyMax: @200, PVRecallKeyHide: @NO, PVKeepKeyMode: @(PVKeepSmart) }];
+    [NSUserDefaults.standardUserDefaults registerDefaults:@{ PVRecallKeyEnabled: @YES, PVRecallKeyDays: @7, PVRecallKeyMax: @200, PVRecallKeyHide: @NO, @"pvrc.comments": @YES, PVKeepKeyMode: @(PVKeepSmart) }];
     gMyUid = [NSUserDefaults.standardUserDefaults stringForKey:@"pvrc.me"];
     _io = dispatch_queue_create("pv.recall", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
     [PVKeep start];
@@ -315,6 +316,14 @@ static BOOL PVNothingIn(NSDictionary *snap) { return !snap[@"media"] && PVIsPlac
                   @"type": @0, @"group": @NO, @"ts": @(ts * 1000.0), @"seen": @(NSDate.date.timeIntervalSince1970) }];
 }
 
+// Known only from its notice so far, while the message itself still says which sticker it was.
+static NSDictionary *PVWithMedia(NSDictionary *cached, id e) {
+    NSDictionary *media = cached[@"media"] ? nil : [PVKeep describe:e];
+    if (!media) return cached;
+    NSMutableDictionary *more = [cached mutableCopy];
+    more[@"media"] = media; more[@"text"] = @"";
+    return more;
+}
 - (void)noteSeen:(id)e {
     if (!self.enabled || !e) return;
     NSArray *keys = PVKeysFor(e);
@@ -322,7 +331,7 @@ static BOOL PVNothingIn(NSDictionary *snap) { return !snap[@"media"] && PVIsPlac
     PVLearnMe(e);
     NSDictionary *cached = [self cachedForKeys:keys];
     if (PVIsRecalled(e)) {
-        if (cached && !PVIsMine(e)) [self file:cached];
+        if (cached && !PVIsMine(e)) [self file:PVWithMedia(cached, e)];
         return;
     }
     if (cached) { [self secure:e media:cached[@"media"]]; return; }
@@ -351,7 +360,6 @@ static BOOL PVNothingIn(NSDictionary *snap) { return !snap[@"media"] && PVIsPlac
     NSDictionary *media = snap[@"media"];
     if ([media[@"id"] length]) [PVKeep recalled:media done:^(NSString *file) { [self attach:file to:keys]; }];
     PVLog(@"recall: record %@", media[@"kind"] ?: @"text");   // what it was, for the exported log
-    PVLog(@"recall: KEPT recalled message from %@ (%@)", snap[@"name"], keys.firstObject);
     [self scheduleSave];
     dispatch_async(dispatch_get_main_queue(), ^{ [NSNotificationCenter.defaultCenter postNotificationName:PVRecallDidChange object:self]; });
 }
@@ -411,9 +419,9 @@ static BOOL PVNothingIn(NSDictionary *snap) { return !snap[@"media"] && PVIsPlac
     NSArray *keys = PVKeysFor(e);
     NSDictionary *cached = [self cachedForKeys:keys];
     BOOL mine = PVIsMine(e);
-    PVLog(@"recall: entity %@ mine=%d cached=%d text=%d", keys.firstObject, mine, cached != nil, !PVIsPlaceholder(text));
+    PVLog(@"recall: entity mine=%d cached=%d text=%d", mine, cached != nil, !PVIsPlaceholder(text));
     if (mine || !keys.count) return;
-    if (cached) { [self file:cached]; return; }
+    if (cached) { [self file:PVWithMedia(cached, e)]; return; }
     if (PVIsPlaceholder(text)) text = PVStr(e, @"_originTextRecallMsg");
     if (PVIsPlaceholder(text)) text = PVStr(e, @"message");
     [self file:[self snapshot:e text:PVIsPlaceholder(text) ? @"" : text]];   // left out when there is nothing in it
@@ -425,7 +433,7 @@ static BOOL PVNothingIn(NSDictionary *snap) { return !snap[@"media"] && PVIsPlac
     for (NSString *k in @[ @"orgMessageID", @"messageID" ]) {
         NSArray *keys = PVKeysForMessageId(PVKV(op, k), thread);
         NSDictionary *cached = [self cachedForKeys:keys];
-        PVLog(@"recall: %@ %@ %@ from=%@ cached=%d", where, k, keys.firstObject, by, cached != nil);
+        PVLog(@"recall: %@ %@ found=%d cached=%d", where, k, keys.count > 0, cached != nil);
         if (!cached) continue;
         if (by.length && [cached[@"fuid"] length] && ![by isEqualToString:cached[@"fuid"]]) continue;
         [self file:cached];
@@ -436,7 +444,7 @@ static BOOL PVNothingIn(NSDictionary *snap) { return !snap[@"media"] && PVIsPlac
     if (!self.enabled || gid <= 0) return;
     NSString *thread = PVStr(u, @"threadId") ?: @"";
     NSDictionary *cached = [self cachedForKeys:@[ [NSString stringWithFormat:@"g%@|%lld", thread, gid], [NSString stringWithFormat:@"p%lld", gid] ]];
-    PVLog(@"recall: updateDBUndo g%@|%lld cached=%d", thread, gid, cached != nil);
+    PVLog(@"recall: updateDBUndo cached=%d", cached != nil);
     if (!cached) return;
     NSString *by = PVStr(u, @"fuid");
     if (by.length && [cached[@"fuid"] length] && ![by isEqualToString:cached[@"fuid"]]) return;
@@ -489,6 +497,9 @@ static BOOL PVNothingIn(NSDictionary *snap) { return !snap[@"media"] && PVIsPlac
         BOOL words = t.length && ![t hasPrefix:@"{"] && ![t hasPrefix:@"["] && ![t hasPrefix:@"http"];
         return words ? [NSString stringWithFormat:@"%@: %@", label, t] : label;
     }
+    // Known from its notice alone ("[Hình ảnh]"): say what it was, and that the file is not here.
+    NSString *noticed = [t hasPrefix:@"["] && t.length < 60 ? PVPushKind(t) : nil;
+    if (noticed) return [[PVKeep labelOf:@{ @"kind": noticed }] stringByAppendingString:@" (chỉ biết qua thông báo, không giữ được tệp)"];
     if ([t hasPrefix:@"{"] || [t hasPrefix:@"["]) {
         id j = [NSJSONSerialization JSONObjectWithData:[t dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
         if ([j isKindOfClass:NSDictionary.class]) {
@@ -536,7 +547,7 @@ static id PVCellEntity(UIView *cell) {
     if (!r) {
         static NSMutableSet *logged; if (!logged) logged = [NSMutableSet set];
         NSNumber *g = @(PVLL(e, @"globalId"));
-        if (![logged containsObject:g]) { [logged addObject:g]; PVLog(@"recall: recalled cell gid=%@ but no copy kept", g); }
+        if (![logged containsObject:g]) { [logged addObject:g]; PVLog(@"recall: recalled cell but no copy kept"); }
         return;
     }
     NSString *line = [@"↩︎ Đã thu hồi: " stringByAppendingString:[[PVAntiRecall previewOf:r] stringByReplacingOccurrencesOfString:@"\n" withString:@" "]];
@@ -564,6 +575,54 @@ static id PVCellEntity(UIView *cell) {
     }
 }
 
+static char kStickerKey;
+- (void)decorateSticker:(UIView *)cell item:(id)item {
+    id e = PVKV(item, @"chatEntity");
+    UIImageView *mine = objc_getAssociatedObject(cell, &kStickerKey);
+    objc_setAssociatedObject(cell, &kItemKey, e, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (!self.enabled || !e || !PVIsRecalled(e) || PVIsMine(e)) { mine.image = nil; mine.hidden = YES; return; }
+    NSDictionary *r = [self recordForEntity:e];
+    if (!r) { [self noteSeen:e]; r = [self recordForEntity:e]; }
+    if (!r) { [self file:[self snapshot:e text:@""]]; r = [self recordForEntity:e]; }   // its number is still in the message
+    NSURL *file = [PVKeep fileNamed:r[@"file"]];
+    UIView *tile = PVKV(cell, @"recallView");
+    if (![r[@"media"] isKindOfClass:NSDictionary.class] || ![tile isKindOfClass:UIView.class]) { mine.image = nil; mine.hidden = YES; return; }
+    if (!objc_getAssociatedObject(cell, &kTapKey)) {
+        UITapGestureRecognizer *g = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(cellTapped:)];
+        g.cancelsTouchesInView = NO;
+        [cell addGestureRecognizer:g];
+        objc_setAssociatedObject(cell, &kTapKey, g, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (!file) {
+        mine.image = nil; mine.hidden = YES;
+        [self fetchAgain:r];
+        static char triesKey;   // looked at again twice, then only when the chat is drawn anew
+        int tries = [objc_getAssociatedObject(e, &triesKey) intValue];
+        if (tries >= 2) return;
+        objc_setAssociatedObject(e, &triesKey, @(tries + 1), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        __weak UIView *weak = cell; __weak id same = item;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            if (weak && same && objc_getAssociatedObject(weak, &kItemKey) == e) [self decorateSticker:weak item:same];
+        });
+        return;
+    }
+    if (!mine) {
+        mine = [UIImageView new];
+        mine.contentMode = UIViewContentModeScaleAspectFit;
+        mine.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        mine.accessibilityLabel = @"Sticker đã thu hồi";
+        mine.isAccessibilityElement = YES;
+        objc_setAssociatedObject(cell, &kStickerKey, mine, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (mine.superview != tile) [tile addSubview:mine];
+    // Above Zalo's own line, which goes on saying that it was taken back.
+    CGRect b = tile.bounds;
+    mine.frame = CGRectMake(10, 8, MAX(0, b.size.width - 20), MAX(0, b.size.height - 48));
+    mine.backgroundColor = [UIColor colorWithWhite:.16 alpha:1];   // covers the tile's own sign
+    mine.image = [UIImage imageWithContentsOfFile:file.path];
+    mine.hidden = mine.image == nil;
+}
+
 - (void)restoreCell:(UIView *)cell {
     UILabel *l = objc_getAssociatedObject(cell, &kLabelKey);
     if (!l) return;
@@ -579,6 +638,7 @@ static id PVCellEntity(UIView *cell) {
     if (r) [PVAntiRecall showRecord:r from:PVBizTop() source:g.view];
 }
 
++ (id)entityOfCell:(UIView *)cell { return PVCellEntity(cell); }
 + (BOOL)isPlaceholder:(NSString *)text { return text.length > 0 && PVIsPlaceholder(text); }
 
 + (UIViewController *)archiveController { return [NSClassFromString(@"PVRecallController") new]; }

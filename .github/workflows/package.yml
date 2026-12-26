@@ -1,12 +1,13 @@
 name: Zalỏ IPA (draft)
-# Puts the two dylibs of a finished "Chat composer" run into the repo's own last IPA and
+# Puts two dylibs into the repo's own last IPA: those of the branch "dylib" (the build that was
+# handed out), or with a number those of a finished "Chat composer" run. It
 # leaves the result in a draft release: seen by the owner only until it is published by hand.
 on:
   workflow_dispatch:
     inputs:
       run:
-        description: Number of the Chat composer run
-        required: true
+        description: Number of a Chat composer run (empty - the branch "dylib")
+        required: false
 permissions:
   contents: read
 jobs:
@@ -23,7 +24,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/checkout@v4
+        if: inputs.run == ''
+        with:
+          ref: dylib
+          path: build
+          persist-credentials: false
       - uses: actions/download-artifact@v4
+        if: inputs.run != ''
         with:
           name: composer-arm64
           path: build
@@ -35,8 +43,13 @@ jobs:
           (cd build && sha256sum -c component.sha256)
           version="$(strings -a build/ZaloPV.dylib | grep -xE '3\.[0-9]+\.[0-9]+' | sort -V | tail -1)"
           test -n "$version"
-          sha="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" --jq .head_sha)"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" --jq .head_branch)" = main
+          if [ -n "$RUN" ]; then
+            sha="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" --jq .head_sha)"
+            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" --jq .head_repository.full_name)" = "$GITHUB_REPOSITORY"
+          else
+            sha="$(tr -cd '0-9a-f' < build/source.txt)"
+            test "${#sha}" = 40
+          fi
           gh release download v3.35.1 -R "$GITHUB_REPOSITORY" -p 'Zalo-3.35.1.ipa*' -D base
           (cd base && sha256sum -c Zalo-3.35.1.ipa.sha256)
           mkdir w && cd w && unzip -q ../base/Zalo-3.35.1.ipa
@@ -50,9 +63,13 @@ jobs:
           with open(sys.argv[2], 'rb') as f: d.update(plistlib.load(f))
           with open(sys.argv[1], 'wb') as f: plistlib.dump(d, f, fmt=plistlib.FMT_BINARY)
           PY
+          python3 -I ../Packaging/add-icons.py "$app"
           out="Zalo-$version.ipa"
           zip -qry -X "../$out" Payload
           cd .. && unzip -tq "$out" && sha256sum "$out" > "$out.sha256" && cat "$out.sha256"
+          # One draft at a time: the one before this is replaced.
+          old="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[]|select(.draft and (.tag_name|test("^draft-[0-9]+[.][0-9.]+$")))|.id')"
           gh release create "draft-$version" -R "$GITHUB_REPOSITORY" --draft --target "$sha" --title "Zalỏ $version (nháp, chưa thử trên iPhone)" \
             --notes "Bản dựng từ $sha. Chưa thử trên iPhone thật. Cần ký lại trước khi cài." \
             "$out" "$out.sha256" build/ZaloPV.dylib build/ZaloPVCompat.dylib
+          for id in $old; do gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"; done

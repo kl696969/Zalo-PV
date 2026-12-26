@@ -7,6 +7,12 @@
 FOUNDATION_EXPORT NSString *const PVUKeyNoReceipt;
 FOUNDATION_EXPORT NSString *const PVUKeyHideList;
 FOUNDATION_EXPORT NSString *const PVUKeyAwake;
+FOUNDATION_EXPORT NSString *const PVUKeySeconds;
+FOUNDATION_EXPORT NSString *const PVUKeyTapCopy;
+/// The hour under a message with its seconds, or Zalo's own words.
+FOUNDATION_EXPORT NSString *PVUExactTime(id item, NSString *zalo);
+/// Two taps on a text message copy it.
+FOUNDATION_EXPORT void PVUTapCopy(UIView *cell);
 
 FOUNDATION_EXPORT void PVUStart(void);
 /// Whether this signed build may use CloudKit. Without the entitlement
@@ -32,3 +38,5 @@ FOUNDATION_EXPORT void PVUChooseMessageSound(UIViewController *from, void (^done
 FOUNDATION_EXPORT NSString *PVUNoticeReport(void);
 FOUNDATION_EXPORT void PVUNoticeAwake(BOOL awake);
 FOUNDATION_EXPORT void PVUNoticeDone(long long gid);
+FOUNDATION_EXPORT void PVUWarmNotices(void);          // starts a newly installed notice extension once
+FOUNDATION_EXPORT void PVUNoticeFront(BOOL front);   // Zalo is open on the screen, or no longer

@@ -3,6 +3,9 @@
 #import "PVStyle.h"
 #ifndef PV_STYLE_DEMO
 #import "PVUtility.h"
+#import "PVExtras.h"
+#else
+static BOOL PVXOwnCallWall(void) { return NO; }
 #endif
 #import "PVBookUI.h"
 #import "PVCallGuard.h"
@@ -414,13 +417,11 @@ static NSString *const PVPreviewChanged = @"PVStylePreviewChanged";
         if (![NSUserDefaults.standardUserDefaults boolForKey:PVStyleActive]) return;
         AVAudioPlayer *w = PVAssetName(PVWaiting).length ? PVLoadPlayer(PVReadySound(PVWaiting) ?: PVPlayableAudioURL(PVWaiting) ?: PVLocalAsset(PVWaiting)) : nil;
         AVAudioPlayer *r = PVAssetName(PVRingtone).length ? PVLoadPlayer(PVReadySound(PVRingtone) ?: PVPlayableAudioURL(PVRingtone) ?: PVLocalAsset(PVRingtone)) : nil;
-        dispatch_async(PVAudioQueue(), ^{
-            // Preparing a player takes hold of the phone's audio: never around a call.
-            if (!PVCallNear()) { [w prepareToPlay]; [r prepareToPlay]; }
-            dispatch_async(dispatch_get_main_queue(), ^{
-                self.cachedWait = w;
-                self.cachedRing = r;
-            });
+        // Loaded only. Preparing a player switches the audio session on: seven seconds after
+        // each call that brought the call's sound back, on the earpiece, and it stayed.
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.cachedWait = w;
+            self.cachedRing = r;
         });
     });
 }
@@ -659,7 +660,7 @@ static void mountCallArt(UIImageView *wall, UIView *host) {
     _phase = phase; _current = identifier; _callWindow = window;
     NSUInteger ticket = _generation;
     PVAsset imageAsset = phase == PVConnected ? PVConnectedImage : PVRingingImage;
-    if (PVAssetName(imageAsset).length) {
+    if (PVAssetName(imageAsset).length && !PVXOwnCallWall()) {
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
             UIImage *picture = PVStylePicture(PVLocalAsset(imageAsset),1600);
             if (!picture && [NSFileManager.defaultManager fileExistsAtPath:PVLocalVideo(imageAsset).path])
@@ -1059,6 +1060,9 @@ static UIImage *PVAssetGlyph(PVAsset asset) {
     dispatch_async(dispatch_get_main_queue(),^{
         self.importing = NO;
         if (!error) [PVStyleEngine.shared preloadAudio];
+        // Chosen last, shown first: it takes the place of "Nền cuộc gọi".
+        if (!error && (self.selection == PVRingingImage || self.selection == PVConnectedImage))
+            [NSUserDefaults.standardUserDefaults setBool:NO forKey:@"pvx.callwall"];
         [self.tableView reloadData]; [self updateHeader];
         if (error) [PVBookUI toast:error];
         else if (![NSUserDefaults.standardUserDefaults boolForKey:PVStyleActive])
@@ -1152,3 +1156,15 @@ static UIImage *PVAssetGlyph(PVAsset asset) {
 }
 @end
 UIViewController *PVStyleController(void) { return [[PVThemeController alloc] initWithStyle:UITableViewStyleInsetGrouped]; }
+
+// The call page itself is on screen, not its small window.
+BOOL PVStyleCallPageShown(void) {
+    UIWindow *window = PVFindCallWindow();
+    UIViewController *vc = PVVisibleCall(window.rootViewController,0);
+    return vc && fullCall(vc.viewIfLoaded);
+}
+// A picture chosen for calls comes before the wallpaper.
+BOOL PVStyleHasCallPicture(void) {
+    return [NSUserDefaults.standardUserDefaults boolForKey:PVStyleActive] && !PVXOwnCallWall() &&
+        (PVAssetName(PVRingingImage).length || PVAssetName(PVConnectedImage).length);
+}

@@ -16,6 +16,25 @@ static inline BOOL PVIsPromoTitle(NSString *title) {
 	return [@[ @"style", @"sticker", @"stickers", @"business", @"cloud" ] containsObject:t];
 }
 
+// An advertisement from an Official Account, by its words. Asked only about accounts known to be
+// one, never about a person. One word of an order, a payment, a code or an appointment and it is
+// none, whatever else it says: missing an advertisement costs nothing, missing such a message may.
+static inline BOOL PVIsAdText(NSString *text) {
+	NSString *t = [[text substringToIndex:MIN(text.length, (NSUInteger)2000)] precomposedStringWithCanonicalMapping].lowercaseString;
+	if (t.length < 6) return NO;
+	for (NSString *w in @[ @"otp", @"mã xác", @"mã giao dịch", @"mã đơn", @"mã vé", @"xác thực", @"xác minh", @"xác nhận", @"giao dịch", @"số dư", @"biến động", @"đơn hàng", @"vận đơn",
+	                       @"giao hàng", @"kiện hàng", @"bưu phẩm", @"hoá đơn", @"hóa đơn", @"thanh toán", @"đến hạn", @"quá hạn", @"cước", @"đặt lịch", @"lịch hẹn", @"lịch khám", @"nhắc hẹn",
+	                       @"kết quả", @"hồ sơ", @"bảo hành", @"vé máy bay", @"chuyến bay", @"check-in", @"đặt chỗ", @"đặt phòng", @"hợp đồng", @"cảnh báo", @"mật khẩu", @"đăng nhập",
+	                       @"sự cố", @"cắt điện", @"tiền điện", @"tiền nước", @"học phí", @"phụ huynh", @"tiêm chủng", @"khiếu nại", @"phạt nguội", @"khẩn" ])
+		if ([t containsString:w]) return NO;
+	for (NSString *w in @[ @"ưu đãi", @"khuyến mãi", @"khuyến mại", @"giảm giá", @"giảm đến", @"giảm tới", @"giảm ngay", @"giảm sốc", @"giá sốc", @"voucher", @"flash sale", @"siêu sale", @"mega sale",
+	                       @"săn deal", @"deal hot", @"quà tặng", @"có quà", @"nhận quà", @"quà giáng sinh", @"quà tết", @"tặng bạn", @"tặng ngay", @"tặng thêm", @"tặng kèm", @"mua ngay",
+	                       @"mua 1 tặng", @"freeship", @"trúng thưởng", @"bốc thăm", @"quay số", @"vòng quay", @"black friday", @"đăng ký gói", @"đăng kí gói", @"tiết kiệm đến", @"tiết kiệm tới",
+	                       @"uu dai", @"khuyen mai", @"giam gia" ])
+		if ([t containsString:w]) return YES;
+	return NO;
+}
+
 // What Zalo's server writes when the words of a push are locked and only Zalo's own
 // extension could open them: "Bạn có tin nhắn mới", "Bạn có thông báo mới". Matched whole,
 // so a real short message ("Bạn có rảnh không?") is never taken for one.

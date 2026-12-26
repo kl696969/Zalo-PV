@@ -23,6 +23,9 @@ FOUNDATION_EXPORT BOOL PVBizInWorkingHours(void);
 /// "08:00–17:30 · T2–T7", or "Tắt".
 FOUNDATION_EXPORT NSString *PVBizHoursSummary(void);
 
+/// A picture sent to a conversation through Zalo's own helper.
+FOUNDATION_EXPORT BOOL PVBizSendImage(NSData *jpeg, CGSize size, NSString *thread, BOOL group);
+
 @interface PVBizPlus : NSObject
 + (void)registerDefaults;
 /// Product list. With `picking` (opened from a chat) a tap offers Gửi nhanh / Sao chép.
@@ -31,5 +34,7 @@ FOUNDATION_EXPORT NSString *PVBizHoursSummary(void);
 + (UIViewController *)statsController;
 + (UIViewController *)hoursController;
 + (NSUInteger)productCount;
+/// One line for each product: name, price, description.
++ (NSArray<NSString *> *)productLines;
 + (NSString *)broadcastSummary;
 @end

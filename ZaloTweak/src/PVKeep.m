@@ -6,6 +6,7 @@
 #import "PVBookUI.h"
 #import "PVCallGuard.h"
 #import "../../ZaloCompat/PVFileKind.h"
+#import "../../ZaloCompat/PVPushMedia.h"
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 #import <ImageIO/ImageIO.h>
@@ -73,7 +74,7 @@ static void watchNetwork(void) {
 static BOOL fits(NSString *kind, NSString *is) {
     static NSDictionary *ok; static dispatch_once_t once;
     dispatch_once(&once, ^{ ok = @{ @"photo": @[ @"jpg", @"png", @"gif", @"webp", @"jxl", @"heic" ], @"gif": @[ @"gif", @"webp", @"mp4", @"png", @"jpg" ],
-                                    @"video": @[ @"mp4", @"mov" ], @"voice": @[ @"amr", @"aac", @"m4a", @"mp3", @"mp4", @"caf", @"wav" ] }; });
+                                    @"sticker": @[ @"png", @"webp", @"gif", @"jpg" ], @"video": @[ @"mp4", @"mov" ], @"voice": @[ @"amr", @"aac", @"m4a", @"mp3", @"mp4", @"caf", @"wav" ] }; });
     return is && [ok[kind] containsObject:is];
 }
 static NSString *waiting(NSString *ident) {      // name of the copy set aside, on the files queue
@@ -170,12 +171,27 @@ static void bring(id chat, NSDictionary *m, void (^done)(BOOL ok, NSString *how)
     void (^link)(void (^)(void)) = ^(void (^otherwise)(void)) {
         direct(m, ^(NSString *path) { if (setAside(m, path)) done(YES, @"link"); else otherwise(); });
     };
+    // A sticker is a small public picture: straight from its address, or from the other one.
+    if ([m[@"kind"] isEqualToString:@"sticker"]) {
+        link(^{
+            NSMutableDictionary *n = [m mutableCopy]; n[@"url"] = m[@"other"] ?: @"";
+            direct(n, ^(NSString *path) { BOOL ok = setAside(m, path); done(ok, ok ? @"link" : @"none"); });
+        });
+        return;
+    }
     // With the message at hand Zalo can also open locked files; with the address alone the plain way is the sure one.
     if (chat) zalo(^{ link(^{ done(NO, @"none"); }); });
     else link(^{ zalo(^{ done(NO, @"none"); }); });
 }
 
 @implementation PVKeep
+
++ (NSString *)stickerHost {
+    Class c = NSClassFromString(@"FeatureManager");
+    SEL shared = NSSelectorFromString(@"sharedFeatureManager"), host = NSSelectorFromString(@"stickerDownloadDomain");
+    id m = [c respondsToSelector:shared] ? ((id (*)(id, SEL))objc_msgSend)(c, shared) : nil;
+    return [m respondsToSelector:host] ? str(((id (*)(id, SEL))objc_msgSend)(m, host)) : @"";
+}
 
 + (NSDictionary *)describe:(id)e {
     if (![e respondsToSelector:NSSelectorFromString(@"mediatype")]) return nil;
@@ -198,9 +214,17 @@ static void bring(id chat, NSDictionary *m, void (^done)(BOOL ok, NSString *how)
             if (!name.length && !phone.length) return nil;
             return @{ @"kind": @"card", @"name": name, @"phone": phone, @"note": note, @"uid": clean(str(val(rich, @"contactId")), 40), @"url": clean(str(val(rich, @"thumb")), 1500) };
         }
-        if (!kind) return nil;
         long long gid = [val(e, @"globalId") longLongValue], cid = [val(e, @"clientId") longLongValue];
         if (gid <= 0 && cid <= 0) return nil;
+        // A sticker, also one already taken back (36, 54): its number stays in the message.
+        if (type == 7 || type == 10 || type == 36 || type == 54) {
+            long long number = [str(val(rich, @"eId")) longLongValue];
+            if (number <= 0) return nil;
+            NSArray *two = PVStickerAddresses([self stickerHost], [NSString stringWithFormat:@"%lld", number]);
+            return @{ @"id": [NSString stringWithFormat:@"%lld-%lld", gid, cid], @"kind": @"sticker", @"type": @(type), @"ext": @"", @"path": @"", @"bytes": @0,
+                      @"url": two[0], @"other": two[1] };
+        }
+        if (!kind) return nil;
         Class loader = NSClassFromString(@"ZAChatSharingDownloader");
         SEL address = NSSelectorFromString(@"origLinkDownloadWithChat:"), ending = NSSelectorFromString(@"fileExtensionWithChat:");
         NSString *url = [loader respondsToSelector:address] ? str(((id (*)(id, SEL, id))objc_msgSend)(loader, address, e)) : @"";
@@ -219,7 +243,7 @@ static void bring(id chat, NSDictionary *m, void (^done)(BOOL ok, NSString *how)
         for (NSString *p in @[ m[@"name"] ?: @"", m[@"phone"] ?: @"" ]) if (p.length) [parts addObject:p];
         return [@"Danh thiếp: " stringByAppendingString:[parts componentsJoinedByString:@" · "]];
     }
-    return [k isEqualToString:@"photo"] ? @"Ảnh" : [k isEqualToString:@"video"] ? @"Video" : [k isEqualToString:@"voice"] ? @"Tin thoại" : @"Ảnh động";
+    return [k isEqualToString:@"photo"] ? @"Ảnh" : [k isEqualToString:@"video"] ? @"Video" : [k isEqualToString:@"voice"] ? @"Tin thoại" : [k isEqualToString:@"sticker"] ? @"Sticker" : @"Ảnh động";
 }
 
 #pragma mark - Setting aside, keeping
@@ -245,7 +269,7 @@ static BOOL allowed(NSDictionary *m) {
 + (void)start { watchNetwork(); }
 + (void)arrived:(id)chat media:(NSDictionary *)m {
     NSString *ident = m[@"id"];
-    if (![ident length]) return;
+    if (![ident length] || [m[@"kind"] isEqualToString:@"sticker"]) return;   // a sticker's address stays good: fetched only once recalled
     // Called for every sight of a message: each one is taken care of once.
     static NSMutableSet *seen; static dispatch_once_t once;
     dispatch_once(&once, ^{ seen = [NSMutableSet set]; });
@@ -305,6 +329,29 @@ static NSString *moveIn(NSString *name) {
             NSString *late = waiting(m[@"id"]), *in = late ? moveIn(late) : nil;
             PVLog(@"recall: media %@ fetched=%d by=%@", m[@"kind"], in != nil, how);
             done(in);
+        });
+    });
+}
++ (void)copyOf:(id)chat media:(NSDictionary *)m named:(NSString *)name done:(void (^)(NSURL *))done {
+    void (^give)(NSString *) = ^(NSString *from) {       // on the files queue
+        NSString *is = from ? PVKindOfFile(from) : nil;
+        NSURL *to = nil;
+        if (fits(m[@"kind"], is)) {
+            NSURL *dir = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:@"PVShare" isDirectory:YES];
+            [NSFileManager.defaultManager createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:nil];
+            to = [dir URLByAppendingPathComponent:[name stringByAppendingPathExtension:is]];
+            [NSFileManager.defaultManager removeItemAtURL:to error:nil];
+            if (![NSFileManager.defaultManager copyItemAtPath:from toPath:to.path error:nil]) to = nil;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{ done(to); });
+    };
+    dispatch_async(files(), ^{
+        NSString *here = full(m[@"path"]), *had = nil;
+        if (here && [NSFileManager.defaultManager fileExistsAtPath:here] && fits(m[@"kind"], PVKindOfFile(here))) { give(here); return; }
+        if ((had = waiting(m[@"id"]))) { give([aside().path stringByAppendingPathComponent:had]); return; }
+        bring(chat, m, ^(BOOL ok, NSString *how) {
+            NSString *got = ok ? waiting(m[@"id"]) : nil;
+            give(got ? [aside().path stringByAppendingPathComponent:got] : nil);
         });
     });
 }
@@ -430,9 +477,12 @@ static UIImage *animated(NSURL *u) {
     return out ?: [UIImage imageWithContentsOfFile:u.path];
 }
 - (UIButton *)button:(NSString *)text symbol:(NSString *)symbol action:(SEL)action {
-    UIButtonConfiguration *c = [UIButtonConfiguration grayButtonConfiguration];
+    SEL glass = NSSelectorFromString(@"glassButtonConfiguration");   // iOS 26, drawn by the system
+    BOOL own = [UIButtonConfiguration respondsToSelector:glass];
+    UIButtonConfiguration *c = own ? ((id (*)(id, SEL))objc_msgSend)(UIButtonConfiguration.class, glass) : [UIButtonConfiguration grayButtonConfiguration];
     c.title = text; c.image = [UIImage systemImageNamed:symbol]; c.imagePadding = 8; c.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
-    c.baseForegroundColor = UIColor.whiteColor; c.background.backgroundColor = [UIColor colorWithWhite:1 alpha:.18];
+    c.baseForegroundColor = UIColor.whiteColor;
+    if (!own) c.background.backgroundColor = [UIColor colorWithWhite:1 alpha:.18];
     c.contentInsets = NSDirectionalEdgeInsetsMake(14, 18, 14, 18);
     c.titleTextAttributesTransformer = ^NSDictionary *(NSDictionary *a) { NSMutableDictionary *m = [a mutableCopy]; m[NSFontAttributeName] = [UIFont systemFontOfSize:18 weight:UIFontWeightSemibold]; return m; };
     UIButton *b = [UIButton buttonWithConfiguration:c primaryAction:nil];
@@ -442,12 +492,17 @@ static UIImage *animated(NSURL *u) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.blackColor;
+    self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     BOOL voice = [self.kind isEqualToString:@"voice"];
     UILabel *head = [UILabel new];
     head.numberOfLines = 2; head.textColor = UIColor.whiteColor; head.font = [UIFont systemFontOfSize:19 weight:UIFontWeightSemibold];
     head.text = [NSString stringWithFormat:@"%@\n%@", self.who, self.when];
     UIButton *close = [self button:@"" symbol:@"xmark" action:@selector(leave)];
     close.accessibilityLabel = @"Đóng";
+    UIButtonConfiguration *cross = close.configuration;
+    cross.title = nil; cross.imagePadding = 0; cross.contentInsets = NSDirectionalEdgeInsetsZero;
+    cross.preferredSymbolConfigurationForImage = [UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightMedium];
+    close.configuration = cross;
     UIStackView *foot = [[UIStackView alloc] initWithArrangedSubviews:voice ? @[ [self button:@"Chia sẻ" symbol:@"square.and.arrow.up" action:@selector(share:)] ]
         : @[ [self button:@"Lưu vào Ảnh" symbol:@"square.and.arrow.down" action:@selector(save)], [self button:@"Chia sẻ" symbol:@"square.and.arrow.up" action:@selector(share:)] ]];
     foot.spacing = 12; foot.distribution = UIStackViewDistributionFillProportionally;
@@ -483,6 +538,7 @@ static UIImage *animated(NSURL *u) {
     for (UIView *v in @[ middle, head, close, foot ]) { v.translatesAutoresizingMaskIntoConstraints = NO; [self.view addSubview:v]; }
     UILayoutGuide *g = self.view.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
+        [close.widthAnchor constraintEqualToConstant:44], [close.heightAnchor constraintEqualToConstant:44],
         [close.topAnchor constraintEqualToAnchor:g.topAnchor constant:8], [close.trailingAnchor constraintEqualToAnchor:g.trailingAnchor constant:-14],
         [head.leadingAnchor constraintEqualToAnchor:g.leadingAnchor constant:18], [head.centerYAnchor constraintEqualToAnchor:close.centerYAnchor],
         [head.trailingAnchor constraintLessThanOrEqualToAnchor:close.leadingAnchor constant:-12],

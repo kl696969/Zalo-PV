@@ -6,19 +6,31 @@
 #import "PVAntiRecall.h"
 #import "PVMedia.h"
 #import "PVKeep.h"
+#import "PVLock.h"
 #import "PVLog.h"
+#import "PVCallUI.h"
 #import "../../ZaloCompat/PVPromo.h"
+#import "PVOAds.h"
 #import <UserNotifications/UserNotifications.h>
 #import <AVFoundation/AVFoundation.h>
 #import <Photos/Photos.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <objc/message.h>
 #import <objc/runtime.h>
 
 NSString *const PVUKeyNoReceipt = @"pvu.nodelivered";
 NSString *const PVUKeyHideList  = @"pvu.hidelist";
 NSString *const PVUKeyAwake     = @"pvu.awake";
+NSString *const PVUKeySeconds   = @"pvu.seconds";
+NSString *const PVUKeyTapCopy   = @"pvu.tapcopy";
 static NSString *const kSound   = @"pvu.msgsound";
 
+@interface NSObject (PVUChatWords)
+- (id)chatEntity;
+- (id)createdate;
+- (id)message;
+- (id)menuButton;
+@end
 static NSUserDefaults *prefs(void) { return NSUserDefaults.standardUserDefaults; }
 static BOOL on(NSString *key) { return [prefs() boolForKey:key]; }
 
@@ -41,8 +53,9 @@ void PVUWriteOptions(void) {
     if (!root) return;
     // Text of pushed messages is kept only for Chống thu hồi; promotions follow
     // "Chặn quảng cáo"; the counts for the error log hold no names or text.
-    NSDictionary *o = @{ @"keepText": @(PVAntiRecall.shared.enabled), @"mediaMode": @([prefs() integerForKey:PVKeepKeyMode]), @"quietPromo": @(PVMedia.shared.blockAds), @"quietHidden": @(PVXQuietHidden()),
-                         @"diag": @YES, @"msgSound": @(on(kSound)) };
+    NSMutableDictionary *o = [@{ @"keepText": @(PVAntiRecall.shared.enabled), @"mediaMode": @([prefs() integerForKey:PVKeepKeyMode]), @"quietPromo": @(PVMedia.shared.blockAds), @"quietHidden": @(PVXQuietHidden()), @"stickerHost": [PVKeep stickerHost],
+                         @"diag": @YES, @"msgSound": @(on(kSound)), @"locked": PVLockNames() } mutableCopy];
+    [o addEntriesFromDictionary:PVOAOptions()];
     [o writeToURL:[root URLByAppendingPathComponent:@"zalopv-opts.plist"] error:nil];
     NSFileManager *fm = NSFileManager.defaultManager;
     NSURL *sounds = [root URLByAppendingPathComponent:@"Library/Sounds" isDirectory:YES];
@@ -76,6 +89,10 @@ void PVUNoticeAwake(BOOL awake) {
     double now = awake ? NSDate.date.timeIntervalSince1970 : 0;
     tellExtension(^(NSMutableDictionary *told) { told[@"awake"] = @(now); });
 }
+void PVUNoticeFront(BOOL front) {
+    double now = front ? NSDate.date.timeIntervalSince1970 : 0;
+    tellExtension(^(NSMutableDictionary *told) { told[@"front"] = @(now); });
+}
 void PVUNoticeDone(long long gid) {
     if (gid <= 0) return;
     double now = NSDate.date.timeIntervalSince1970;
@@ -105,18 +122,66 @@ static void importPushed(void) {
                 from:[e[@"name"] isKindOfClass:NSString.class] ? e[@"name"] : @"" globalId:[e[@"gid"] longLongValue] at:[e[@"ts"] doubleValue]];
             continue;
         }
+        if ([kind isKindOfClass:NSString.class] && [e[@"url"] isKindOfClass:NSString.class] && [e[@"url"] length]) {
+            // Not brought down in time, but its address is known.
+            NSDictionary *media = @{ @"id": [NSString stringWithFormat:@"%lld-0", [e[@"gid"] longLongValue]], @"kind": kind, @"type": @0, @"ext": @"", @"url": e[@"url"], @"path": @"", @"bytes": @0 };
+            [PVAntiRecall.shared notePushedMedia:media text:@"" from:[e[@"name"] isKindOfClass:NSString.class] ? e[@"name"] : @"" globalId:[e[@"gid"] longLongValue] at:[e[@"ts"] doubleValue]];
+            continue;
+        }
+        if ([kind isKindOfClass:NSString.class]) {
+            NSDictionary *words = @{ @"photo": @"[Hình ảnh]", @"video": @"[Video]", @"voice": @"[Tin nhắn thoại]", @"gif": @"[GIF]", @"sticker": @"[Sticker]" };
+            [PVAntiRecall.shared notePushedText:words[kind] ?: e[@"text"] from:[e[@"name"] isKindOfClass:NSString.class] ? e[@"name"] : @"" globalId:[e[@"gid"] longLongValue] at:[e[@"ts"] doubleValue]];
+            continue;
+        }
         [PVAntiRecall.shared notePushedText:e[@"text"] from:[e[@"name"] isKindOfClass:NSString.class] ? e[@"name"] : @""
                                    globalId:[e[@"gid"] longLongValue] at:[e[@"ts"] doubleValue]];
         n++;
     }
     if (n) PVLog(@"recall: %lu pushed texts kept", (unsigned long)n);
 }
+// iOS checks a newly installed extension the first time it starts it, and a push that comes in
+// just then is shown as it arrived: "Bạn có thông báo mới". The extension writes its version
+// when it starts, so after an installation it is started once from here, with nothing to do.
+@interface NSObject (PVWarm)
++ (id)extensionWithIdentifier:(NSString *)name error:(NSError **)error;
+- (void)beginExtensionRequestWithInputItems:(NSArray *)items completion:(void (^)(id number))done;
+- (void)cancelExtensionRequestWithIdentifier:(id)number;
+@end
+void PVUWarmNotices(void) {
+    static BOOL asked;                           // once in a run of the app
+    if (asked || !NSThread.isMainThread) return;
+    asked = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        if ([status()[@"nseBuild"] isEqual:PVVersion()]) return;
+        NSURL *at = [NSBundle.mainBundle.builtInPlugInsURL URLByAppendingPathComponent:@"NotificationServiceExtension.appex"];
+        NSString *name = [NSBundle bundleWithURL:at].bundleIdentifier;
+        Class kind = NSClassFromString(@"NSExtension");
+        if (!name.length || ![kind respondsToSelector:@selector(extensionWithIdentifier:error:)]) { PVLog(@"push: warm none"); return; }
+        static id extension;                     // kept while it runs
+        @try {
+            extension = [kind extensionWithIdentifier:name error:nil];
+            if (![extension respondsToSelector:@selector(beginExtensionRequestWithInputItems:completion:)]) { PVLog(@"push: warm none"); return; }
+            double now = NSDate.date.timeIntervalSince1970;
+            tellExtension(^(NSMutableDictionary *told) { told[@"warm"] = @(now); });   // it closes itself again
+            [NSThread sleepForTimeInterval:.4];
+            [extension beginExtensionRequestWithInputItems:@[] completion:^(id number) {
+                PVLog(@"push: warm started=%d", number != nil);
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                    @try {
+                        if (number && [extension respondsToSelector:@selector(cancelExtensionRequestWithIdentifier:)]) [extension cancelExtensionRequestWithIdentifier:number];
+                    } @catch (NSException *e) {}
+                    PVLog(@"push: warm loaded=%d", [status()[@"nseBuild"] isEqual:PVVersion()]);
+                });
+            }];
+        } @catch (NSException *e) { PVLog(@"push: warm none"); }
+    });
+}
 NSString *PVUNoticeReport(void) {
     NSDictionary *d = status();
     NSMutableString *s = [NSMutableString stringWithString:@"\n=== Thông báo (không có tên hay nội dung) ===\n"];
     [s appendFormat:@"app group: %@\n", sharedRoot() ? @"có" : @"KHÔNG (tiện ích thông báo không đọc được dữ liệu của app)"];
     for (NSString *k in @[ @"nseLoaded", @"nseReceived", @"nseCallbacks", @"nseWithId", @"nseWithText", @"nseRewritten",
-                           @"nseGid", @"nseGeneric", @"nseEmptyFallback", @"nseWords", @"nseTimeouts", @"nseQuieted", @"nseDropped", @"nseMerged", @"savedWithText", @"nseMediaSeen", @"nseMedia" ])
+                           @"nseGid", @"nseGeneric", @"nseEmptyFallback", @"nseWords", @"nseTimeouts", @"nseQuieted", @"nseDropped", @"nseMerged", @"savedWithText", @"nseMediaSeen", @"nseMedia", @"nseLate" ])
         [s appendFormat:@"%@: %lu\n", k, (unsigned long)[d[k] unsignedLongValue]];
     NSDictionary *held = d[@"nseHeld"];
     if ([held isKindOfClass:NSDictionary.class] && held.count) {   // Zalo's own reasons for showing nothing, by number
@@ -175,6 +240,53 @@ static void sweepPromos(void) {
 BOOL PVUDropReceipt(BOOL *isSeen) {
     if (*isSeen && PVXGhost()) *isSeen = NO;
     return !*isSeen && on(PVUKeyNoReceipt);
+}
+
+#pragma mark - In a chat
+
+NSString *PVUExactTime(id item, NSString *zalo) {
+    if (![zalo isKindOfClass:NSString.class] || !zalo.length || !on(PVUKeySeconds)) return zalo;
+    id chat = [item respondsToSelector:@selector(chatEntity)] ? [item performSelector:@selector(chatEntity)] : nil;
+    NSDate *at = [chat respondsToSelector:@selector(createdate)] ? [chat performSelector:@selector(createdate)] : nil;
+    if (![at isKindOfClass:NSDate.class]) return zalo;
+    static NSDateFormatter *format; static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        format = [NSDateFormatter new];
+        format.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];   // 24 hours on every phone
+        format.dateFormat = @"HH:mm:ss";
+    });
+    return [format stringFromDate:at];
+}
+
+@interface PVUCopyTap : UITapGestureRecognizer
+@end
+@implementation PVUCopyTap
+@end
+@interface PVUCopier : NSObject
+@end
+@implementation PVUCopier
++ (void)tapped:(UITapGestureRecognizer *)tap {
+    UIView *cell = tap.view;
+    id chat = on(PVUKeyTapCopy) ? [PVAntiRecall entityOfCell:cell] : nil;
+    SEL kind = NSSelectorFromString(@"mediatype");
+    if (![chat respondsToSelector:kind] || ((unsigned long long (*)(id, SEL))objc_msgSend)(chat, kind) != 0) return;   // text only
+    UIView *bubble = [cell respondsToSelector:@selector(menuButton)] ? [cell performSelector:@selector(menuButton)] : nil;
+    if (![bubble isKindOfClass:UIView.class] || !CGRectContainsPoint(bubble.bounds, [tap locationInView:bubble])) return;
+    NSString *words = [chat respondsToSelector:@selector(message)] ? [chat performSelector:@selector(message)] : nil;
+    if (![words isKindOfClass:NSString.class] || !words.length || [PVAntiRecall isPlaceholder:words]) return;
+    UIPasteboard.generalPasteboard.string = words;
+    [PVBookUI toast:@"Đã chép tin nhắn"];
+}
+@end
+void PVUTapCopy(UIView *cell) {
+    static char key;
+    if (!on(PVUKeyTapCopy) || objc_getAssociatedObject(cell, &key)) return;
+    PVUCopyTap *tap = [[PVUCopyTap alloc] initWithTarget:PVUCopier.class action:@selector(tapped:)];
+    tap.numberOfTapsRequired = 2;
+    tap.cancelsTouchesInView = NO;
+    tap.delaysTouchesEnded = NO;
+    [cell addGestureRecognizer:tap];
+    objc_setAssociatedObject(cell, &key, tap, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 #pragma mark - Hide the chat list

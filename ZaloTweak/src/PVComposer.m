@@ -77,7 +77,7 @@ static UIView *fieldFor(UIViewController *chat) {
     UIVisualEffectView *_pane;
     NSHashTable<UIView *> *_cleared;
     NSHashTable<UIView *> *_opaque;
-    BOOL _pending, _stopped, _clipped;
+    BOOL _pending, _stopped, _clipped, _ls;
     NSUInteger _ticket;
 }
 - (void)restore {
@@ -103,7 +103,7 @@ static UIView *fieldFor(UIViewController *chat) {
     CGRect rect = [field convertRect:field.bounds toView:host];
     if (CGRectIsEmpty(rect) || CGRectEqualToRect(_pane.frame,rect)) return;
     _pane.frame = rect;
-    _pane.layer.cornerRadius = MIN(20, CGRectGetHeight(rect)*.5);
+    _pane.layer.cornerRadius = MIN(_ls ? 22 : 20, CGRectGetHeight(rect)*.5);
 }
 - (void)stop {
     _stopped = YES;
@@ -144,11 +144,16 @@ static UIView *fieldFor(UIViewController *chat) {
         PVXPlainLook(host,YES)) {
         [self restore]; return;
     }
-    if (_field != field || _pane.superview != host) [self restore];
+    if (_field != field || _pane.superview != host || _ls != PVXLiquidLS()) [self restore];
     if (!_pane) {
         UIVisualEffect *effect = ((id(*)(id,SEL,NSInteger))objc_msgSend)(glass,@selector(effectWithStyle:),1);
         if (![effect isKindOfClass:UIVisualEffect.class]) { [self restore]; return; }
-        _pane = [[UIVisualEffectView alloc] initWithEffect:effect];
+        // LS's field is a plain dark shade, so that words stay clear on a bright picture.
+        _ls = PVXLiquidLS();
+        _pane = [[UIVisualEffectView alloc] initWithEffect:_ls ? nil : effect];
+        if (_ls) _pane.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *t) {
+            return t.userInterfaceStyle == UIUserInterfaceStyleDark ? [UIColor colorWithWhite:0 alpha:.24] : [UIColor colorWithWhite:1 alpha:.42];
+        }];
         _pane.userInteractionEnabled = NO;
         _pane.accessibilityElementsHidden = YES;
         _pane.clipsToBounds = YES;
@@ -168,8 +173,9 @@ static UIView *fieldFor(UIViewController *chat) {
     if (_pane.superview != host || !_pane.window) { [self restore]; return; }
     CGRect rect = [field convertRect:field.bounds toView:host];
     if (!CGRectEqualToRect(_pane.frame,rect)) _pane.frame = rect;
-    CGFloat radius = MIN(20, CGRectGetHeight(rect)*.5);
+    CGFloat radius = MIN(_ls ? 22 : 20, CGRectGetHeight(rect)*.5);
     if (_pane.layer.cornerRadius != radius) _pane.layer.cornerRadius = radius;
+    PVXLSEdge(_pane);
     if (_pane.hidden) _pane.hidden = NO;
     field.clipsToBounds = YES;   // long messages stay inside the frame
     field.layer.cornerRadius = MIN(radius,16);

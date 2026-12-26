@@ -37,9 +37,8 @@ void FBPDiagLogv(NSString *format, ...) {
 NSString *fbpAccessGroupFromEntitlements(void) {
 	LSBundleProxy *bundleProxy = [objc_getClass("LSBundleProxy") bundleProxyForCurrentProcess];
 	NSDictionary *entitlements = bundleProxy.entitlements;
-	if (![entitlements isKindOfClass:NSDictionary.class]) {
-		return nil;
-	}
+	if (![entitlements isKindOfClass:NSDictionary.class] || !entitlements.count) entitlements = zcOwnEntitlements();
+	if (!entitlements) return nil;
 
 	id groups = entitlements[@"keychain-access-groups"];
 	if ([groups isKindOfClass:NSArray.class]) {

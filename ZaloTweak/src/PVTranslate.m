@@ -14,7 +14,7 @@
 
 NSInteger const PVTranslateMenuType = 771202;
 static NSString *const kInMenu = @"pvx.tr.menu", *const kOverField = @"pvx.tr.field", *const kEngine = @"pvx.tr.engine";
-static NSString *const kTheirs = @"pvx.tr.theirs", *const kMine = @"pvx.tr.mine", *const kChats = @"pvx.tr.chats";
+static NSString *const kTheirs = @"pvx.tr.theirs", *const kMine = @"pvx.tr.mine", *const kChats = @"pvx.tr.chats", *const kLately = @"pvx.tr.lately";
 typedef NS_ENUM(NSInteger, PVEngine) { PVEngineUnset, PVEngineGoogle, PVEnginePhone };
 
 static NSUserDefaults *prefs(void) { return NSUserDefaults.standardUserDefaults; }
@@ -66,13 +66,30 @@ static void setMine(NSString *thread, NSString *code) {
     [prefs() setObject:all forKey:kChats];
 }
 static UIMenu *languageMenu(NSString *chosen, void (^pick)(NSString *code)) {
-    NSMutableArray *rows = [NSMutableArray array];
-    for (NSArray *pair in languages()) {
-        UIAction *row = [UIAction actionWithTitle:pair[1] image:nil identifier:nil handler:^(UIAction *a) { pick(pair[0]); }];
-        if ([pair[0] isEqualToString:chosen]) row.state = UIMenuElementStateOn;
-        [rows addObject:row];
-    }
-    return [UIMenu menuWithTitle:@"Dịch sang" children:rows];
+    // Five at hand: the one in use, those picked lately, then the common ones. The rest wait one tap away,
+    // so the list no longer covers the chat. No title: iOS draws it over the rows once a list scrolls.
+    NSMutableOrderedSet<NSString *> *near = [NSMutableOrderedSet orderedSet];
+    if (chosen.length) [near addObject:chosen];
+    [near addObjectsFromArray:[prefs() stringArrayForKey:kLately] ?: @[]];
+    [near addObjectsFromArray:@[ @"en", @"vi", @"zh-CN", @"ko", @"ja" ]];
+    NSArray<NSString *> *first = [near.array subarrayWithRange:NSMakeRange(0, 5)];
+    UIAction *(^row)(NSString *) = ^UIAction *(NSString *code) {
+        NSString *name = [nameOf(code) stringByReplacingOccurrencesOfString:@"Tiếng " withString:@""];
+        UIAction *one = [UIAction actionWithTitle:name image:nil identifier:nil handler:^(UIAction *a) {
+            NSMutableOrderedSet *lately = [NSMutableOrderedSet orderedSetWithObject:code];
+            [lately addObjectsFromArray:[prefs() stringArrayForKey:kLately] ?: @[]];
+            [prefs() setObject:[lately.array subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)4, lately.count))] forKey:kLately];
+            pick(code);
+        }];
+        one.accessibilityLabel = nameOf(code);
+        if ([code isEqualToString:chosen]) one.state = UIMenuElementStateOn;
+        return one;
+    };
+    NSMutableArray *rows = [NSMutableArray array], *rest = [NSMutableArray array];
+    for (NSString *code in first) [rows addObject:row(code)];
+    for (NSArray *pair in languages()) if (![first containsObject:pair[0]]) [rest addObject:row(pair[0])];
+    [rows addObject:[UIMenu menuWithTitle:@"Tiếng khác" image:[UIImage systemImageNamed:@"ellipsis"] identifier:nil options:0 children:rest]];
+    return [UIMenu menuWithTitle:@"" children:rows];
 }
 
 #pragma mark - Engines
@@ -395,12 +412,16 @@ static void fillIn(UIViewController *chat, UITextView *view, NSString *text) {
     } @catch (NSException *e) { PVLog(@"translate: field refused %@", e.reason); }
 }
 
+NSString *PVTranslateWritten(UIViewController *chat) { UITextView *v = chat ? editor(chat) : nil; return v ? written(v) : nil; }
+void PVTranslateFill(UIViewController *chat, NSString *text) { UITextView *v = editor(chat); if (v) fillIn(chat, v, text); }
+
 @interface PVTranslateBar : UIView
 @property (nonatomic, weak) UIViewController *chat;
 - (void)sync;
 @end
 static __weak UIView *stickers;
 static char barKey;
+static const CGFloat kArrow = 34;   // the part of the pill that opens the list
 
 @implementation PVTranslateBar {
     UIButton *_go, *_pick;
@@ -437,19 +458,18 @@ static UIButtonConfiguration *glassLook(void) {
     look.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
     look.baseForegroundColor = UIColor.labelColor;
     look.showsActivityIndicator = _busy;
-    NSString *title = _busy ? @"Đang dịch…" : undo ? @"Lấy lại câu gốc" : [@"Dịch sang " stringByAppendingString:[nameOf(to) stringByReplacingOccurrencesOfString:@"Tiếng " withString:@"tiếng "]];
-    look.attributedTitle = [[NSAttributedString alloc] initWithString:title attributes:@{ NSFontAttributeName: [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold] }];
+    NSString *title = _busy ? @"Đang dịch" : undo ? @"Câu gốc" : [nameOf(to) stringByReplacingOccurrencesOfString:@"Tiếng " withString:@""];
+    look.attributedTitle = [[NSAttributedString alloc] initWithString:title attributes:@{ NSFontAttributeName: [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold] }];
     look.titleLineBreakMode = NSLineBreakByTruncatingTail;
-    look.image = [UIImage systemImageNamed:undo ? @"arrow.uturn.backward" : @"character.bubble" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:15 weight:UIImageSymbolWeightSemibold]];
-    look.imagePadding = 7;
-    look.contentInsets = NSDirectionalEdgeInsetsMake(0, 14, 0, 14);
+    look.image = [UIImage systemImageNamed:undo ? @"arrow.uturn.backward" : @"character.bubble" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:13 weight:UIImageSymbolWeightSemibold]];
+    look.imagePadding = 5;
+    look.contentInsets = NSDirectionalEdgeInsetsMake(0, 11, 0, kArrow);   // the arrow lies on the same piece of glass
     _go.configuration = look;
-    _go.accessibilityLabel = title;
-    UIButtonConfiguration *arrow = glassLook();
-    arrow.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
-    arrow.baseForegroundColor = UIColor.labelColor;
+    _go.accessibilityLabel = _busy ? @"Đang dịch" : undo ? @"Lấy lại câu gốc" : [@"Dịch sang " stringByAppendingString:nameOf(to)];
+    UIButtonConfiguration *arrow = UIButtonConfiguration.plainButtonConfiguration;
+    arrow.baseForegroundColor = UIColor.secondaryLabelColor;
     arrow.contentInsets = NSDirectionalEdgeInsetsZero;
-    arrow.image = [UIImage systemImageNamed:@"chevron.up.chevron.down" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:14 weight:UIImageSymbolWeightSemibold]];
+    arrow.image = [UIImage systemImageNamed:@"chevron.up" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:11 weight:UIImageSymbolWeightBold]];
     _pick.configuration = arrow;
     _pick.accessibilityLabel = @"Chọn ngôn ngữ dịch sang";
     __weak typeof(self) weak = self;
@@ -465,17 +485,23 @@ static UIButtonConfiguration *glassLook(void) {
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat high = CGRectGetHeight(self.bounds), wide = CGRectGetWidth(self.bounds);
-    _go.frame = CGRectMake(0, 0, MAX(0, wide - high - 8), high);
-    _pick.frame = CGRectMake(wide - high, 0, high, high);
+    _go.frame = self.bounds;
+    _pick.frame = CGRectMake(wide - kArrow, 0, kArrow, high);
+}
+// Small to look at, still easy to hit: a touch just outside counts as one on the edge.
+- (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)event {
+    CGRect b = self.bounds;
+    if (self.hidden || self.alpha < .05 || !CGRectContainsPoint(CGRectInset(b, -6, -5), p)) return nil;
+    return [super hitTest:CGPointMake(MIN(MAX(p.x, 0), CGRectGetMaxX(b) - 1), MIN(MAX(p.y, 0), CGRectGetMaxY(b) - 1)) withEvent:event];
 }
 - (void)place {
     UIView *host = self.superview;
     CGFloat top = PVComposerTop(self);
     if (!host || top == CGFLOAT_MAX) return;
-    CGFloat high = 40, left = host.safeAreaInsets.left + 12;
+    CGFloat high = 32, left = host.safeAreaInsets.left + 12;
     CGFloat most = CGRectGetWidth(host.bounds) - left - host.safeAreaInsets.right - 68;   // the business button keeps its side
-    CGFloat wide = MIN(most, ceil([_go sizeThatFits:CGSizeMake(most, high)].width) + 8 + high);
-    CGRect spot = CGRectMake(left, top - high - 10, wide, high);
+    CGFloat wide = MIN(most, ceil([_go sizeThatFits:CGSizeMake(most, high)].width));
+    CGRect spot = CGRectMake(left, top - high - 8, wide, high);
     UIView *panel = stickers;
     if (panel.window && panel.window == host.window && !panel.hidden && panel.alpha > .05) {
         CGRect r = [panel convertRect:panel.bounds toView:host];
@@ -557,7 +583,7 @@ void PVTranslateSync(void) {
         PVTranslateBar *bar = objc_getAssociatedObject(chat, &barKey);
         if (!bar && (!on(kOverField) || !editor(chat).text.length)) return;
         if (!bar) {
-            bar = [[PVTranslateBar alloc] initWithFrame:CGRectMake(0, 0, 200, 40)];
+            bar = [[PVTranslateBar alloc] initWithFrame:CGRectMake(0, 0, 120, 32)];
             bar.chat = chat;
             objc_setAssociatedObject(chat, &barKey, bar, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }

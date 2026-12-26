@@ -10,6 +10,7 @@
 #import "PVTile.h"
 #import "PVMenu.h"
 #import "PVVoice.h"
+#import "PVOriginal.h"
 #import "PVAccounts.h"
 #import "PVTranslate.h"
 #import "PVStyle.h"
@@ -19,18 +20,28 @@
 #import "PVLog.h"
 #import "PVDiagnostics.h"
 #import "PVRecorder.h"
+#import "PVCallGuard.h"
+#import "PVOwnCall.h"
+#import "PVLock.h"
+#import "PVTools.h"
 #import "PVListen.h"
 #import "PVAutoReply.h"
+#import "PVReply.h"
+#import "PVDrive.h"
+#import "PVOAds.h"
+#import "PVAI.h"
 #import "PVBook.h"
 #import "PVBookUI.h"
 #import "PVAntiRecall.h"
 #import "PVMedia.h"
+#import "PVAlbum.h"
 #import "PVBizPlus.h"
 #import "PVFont.h"
 #import "PVExtras.h"
 #import "PVUtility.h"
+#import "PVHelp.h"
 
-NSString *PVVersion(void) { return @"3.35.48"; }
+NSString *PVVersion(void) { return @"3.37.5"; }
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 
@@ -104,6 +115,31 @@ static void PVAskRecord(UIViewController *from, void (^done)(BOOL on)) {
     }]];
     [from presentViewController:a animated:YES completion:nil];
 }
+static void PVAskFilm(UIViewController *from, void (^done)(BOOL on)) {
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Bật ghi hình cuộc gọi video?"
+        message:@"Cuộc gọi video được ghi cả hình lẫn tiếng, kèm tiếng bíp báo cho đầu bên kia. Hình ảnh của người khác là dữ liệu cá nhân: hãy báo cho họ và không chia sẻ khi chưa được đồng ý."
+        preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:^(UIAlertAction *x) { done(NO); }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Bật" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        [NSUserDefaults.standardUserDefaults setBool:YES forKey:PVRecKeyVideo];
+        [AVAudioSession.sharedInstance requestRecordPermission:^(BOOL granted) {}];
+        done(YES);
+    }]];
+    [from presentViewController:a animated:YES completion:nil];
+}
+static void PVAskButton(UIViewController *from, void (^done)(BOOL on)) {
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Hiện nút ghi trong cuộc gọi?"
+        message:@"Trong cuộc gọi Zalo có một nút \"Ghi\" nhỏ ở trên cùng, bấm lúc nào thì ghi từ lúc đó. Khi bắt đầu ghi, đầu bên kia nghe tiếng bíp báo. Hãy báo cho họ và không chia sẻ bản ghi khi chưa được đồng ý."
+        preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:^(UIAlertAction *x) { done(NO); }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Bật" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        [NSUserDefaults.standardUserDefaults setBool:YES forKey:PVRecKeyButton];
+        [AVAudioSession.sharedInstance requestRecordPermission:^(BOOL granted) {}];
+        done(YES);
+    }]];
+    [from presentViewController:a animated:YES completion:nil];
+}
+static NSString *PVRecSwitch(NSInteger row) { return @[ PVRecKeyEnabled, PVRecKeyVideo, PVRecKeyButton, PVRecKeyOutgoing ][row]; }
 static void PVStopReply(void) {
     [NSUserDefaults.standardUserDefaults setBool:NO forKey:PVReplyKeyEnabled];
     [NSUserDefaults.standardUserDefaults setObject:NSUUID.UUID.UUIDString forKey:@"pvar.cancelled"];
@@ -238,10 +274,10 @@ static void PVAskReply(UIViewController *from, void (^done)(BOOL on)) {
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 2; }
-- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return s == 0 ? 4 : MAX(1, (NSInteger)_items.count); }
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return s == 0 ? 6 : MAX(1, (NSInteger)_items.count); }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s { return s == 0 ? @"Cài đặt" : @"Bản ghi trên máy"; }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
-    if (s == 0) return @"Khi bật, mỗi cuộc gọi Zalo được ghi lại từ lúc kết nối đến lúc cúp máy. Đầu bên kia nghe hai tiếng bíp báo cuộc gọi đang được ghi. Hãy báo cho người nghe và chỉ dùng bản ghi đúng mục đích. Bản ghi quá số ngày đã chọn tự bị xoá; khi vượt dung lượng, bản cũ nhất bị ghi đè.";
+    if (s == 0) return @"Ba công tắc ghi độc lập với nhau. Chỉ bật ghi hình thì cuộc gọi thường không bị ghi; chỉ bật ghi âm thì cuộc gọi video chỉ ghi tiếng. Đầu bên kia nghe hai tiếng bíp báo cuộc gọi đang được ghi. Hãy báo cho người nghe và chỉ dùng bản ghi đúng mục đích. Bản ghi quá số ngày đã chọn tự bị xoá; khi vượt dung lượng, bản cũ nhất bị ghi đè. Ghi hình lấy hình người bên kia, kèm hình của bạn ở góc, khoảng 15 MB mỗi phút; thu nhỏ cuộc gọi trên app khác vẫn ghi tiếp.";
     return @"Chạm để nghe hoặc chia sẻ. Vuốt sang trái để xoá nhanh, hoặc bấm \"Chọn\" ở góc trên để xoá nhiều bản / xoá hết. Bản ghi chỉ nằm trên iPhone này.";
 }
 
@@ -250,12 +286,12 @@ static void PVAskReply(UIViewController *from, void (^done)(BOOL on)) {
     c.textLabel.font = [UIFont systemFontOfSize:18 weight:UIFontWeightSemibold];
     c.detailTextLabel.font = [UIFont systemFontOfSize:15];
     c.detailTextLabel.textColor = UIColor.secondaryLabelColor;
-    if (ip.section == 0 && ip.row >= 2) {
+    if (ip.section == 0 && ip.row >= 4) {
         UITableViewCell *v = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
         v.textLabel.font = [UIFont systemFontOfSize:18 weight:UIFontWeightSemibold];
         v.detailTextLabel.font = [UIFont systemFontOfSize:16];
         NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
-        if (ip.row == 2) {
+        if (ip.row == 4) {
             NSInteger days = [d integerForKey:PVRecKeyDays];
             v.textLabel.text = @"Tự xoá";
             v.detailTextLabel.text = days > 0 ? [NSString stringWithFormat:@"Sau %ld ngày", (long)days] : @"Không tự xoá";
@@ -274,15 +310,15 @@ static void PVAskReply(UIViewController *from, void (^done)(BOOL on)) {
     if (ip.section == 0) {
         UISwitch *sw = [UISwitch new];
         sw.onTintColor = PVOrange();
-        NSString *key = ip.row == 0 ? PVRecKeyEnabled : PVRecKeyOutgoing;
-        sw.on = [NSUserDefaults.standardUserDefaults boolForKey:key];
+        sw.on = [NSUserDefaults.standardUserDefaults boolForKey:PVRecSwitch(ip.row)];
         sw.tag = ip.row;
         [sw addTarget:self action:@selector(toggled:) forControlEvents:UIControlEventValueChanged];
         c.accessoryView = sw;
         c.selectionStyle = UITableViewCellSelectionStyleNone;
-        c.textLabel.text = ip.row == 0 ? @"Tự ghi âm cuộc gọi" : @"Ghi cả cuộc gọi đi";
-        c.detailTextLabel.text = ip.row == 0 ? @"Bắt đầu khi bấm nghe, dừng khi cúp máy" : @"Tắt để chỉ ghi cuộc gọi đến";
-        c.imageView.image = ip.row == 0 ? PVTileRed(@"record.circle.fill") : PVTile(@"phone.arrow.up.right.fill");
+        c.textLabel.text = @[ @"Tự ghi âm cuộc gọi", @"Tự ghi hình cuộc gọi video", @"Nút ghi trong cuộc gọi", @"Tự ghi cả cuộc gọi đi" ][ip.row];
+        c.detailTextLabel.text = @[ @"Bắt đầu khi bấm nghe, dừng khi cúp máy", @"Lưu cả hình lẫn tiếng thành video", @"Bấm lúc nào ghi từ lúc đó", @"Tắt để chỉ tự ghi cuộc gọi đến" ][ip.row];
+        c.detailTextLabel.numberOfLines = 0;
+        c.imageView.image = ip.row == 0 ? PVTileRed(@"record.circle.fill") : PVTile(@[ @"", @"video.fill", @"hand.tap.fill", @"phone.arrow.up.right.fill" ][ip.row]);
         c.imageView.tintColor = PVOrange();
         return c;
     }
@@ -299,16 +335,18 @@ static void PVAskReply(UIViewController *from, void (^done)(BOOL on)) {
     c.detailTextLabel.text = [NSString stringWithFormat:@"%@ · %@ · %d:%02d",
                               [r.direction isEqualToString:@"out"] ? @"Gọi đi" : @"Gọi đến",
                               r.date ? [f stringFromDate:r.date] : @"", secs / 60, secs % 60];
-    c.imageView.image = PVTile([r.direction isEqualToString:@"out"] ? @"phone.arrow.up.right.fill" : @"phone.arrow.down.left.fill");
+    c.imageView.image = PVTile(r.video ? @"video.fill" : [r.direction isEqualToString:@"out"] ? @"phone.arrow.up.right.fill" : @"phone.arrow.down.left.fill");
     c.imageView.tintColor = PVOrange();
     c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     return c;
 }
 
 - (void)toggled:(UISwitch *)sw {
-    NSString *key = sw.tag == 0 ? PVRecKeyEnabled : PVRecKeyOutgoing;
-    if (sw.tag == 0 && sw.on) { PVAskRecord(self, ^(BOOL on) { [sw setOn:on animated:YES]; }); return; }
-    [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:key];
+    void (^set)(BOOL) = ^(BOOL on) { [sw setOn:on animated:YES]; };
+    if (sw.on && sw.tag == 0) { PVAskRecord(self, set); return; }
+    if (sw.on && sw.tag == 1) { PVAskFilm(self, set); return; }
+    if (sw.on && sw.tag == 2) { PVAskButton(self, set); return; }
+    [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:PVRecSwitch(sw.tag)];
 }
 
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)ip {
@@ -318,17 +356,34 @@ static void PVAskReply(UIViewController *from, void (^done)(BOOL on)) {
         return;
     }
     [t deselectRowAtIndexPath:ip animated:YES];
-    if (ip.section == 0 && ip.row >= 2) { [self pickLimit:ip.row == 2 from:[t cellForRowAtIndexPath:ip]]; return; }
+    if (ip.section == 0 && ip.row >= 4) { [self pickLimit:ip.row == 4 from:[t cellForRowAtIndexPath:ip]]; return; }
     if (ip.section != 1 || _items.count == 0) return;
     PVRecording *r = _items[ip.row];
     UIAlertController *s = [UIAlertController alertControllerWithTitle:r.name message:nil preferredStyle:UIAlertControllerStyleActionSheet];
-    [s addAction:[UIAlertAction actionWithTitle:@"Nghe" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+    [s addAction:[UIAlertAction actionWithTitle:r.video ? @"Xem" : @"Nghe" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
         if (PVRecorder.shared.recording) { [PVBookUI toast:@"Không phát khi đang ghi âm."]; return; }
+        if (r.video) {
+            AVPlayerViewController *movie = [AVPlayerViewController new];
+            movie.player = [AVPlayer playerWithURL:r.file];
+            movie.modalPresentationStyle = UIModalPresentationFullScreen;
+            PVPresentDetached(movie,nil);
+            dispatch_async(PVAudioQueue(), ^{    // a call leaves the sound set up for talking
+                if (!PVCallNear()) [AVAudioSession.sharedInstance setCategory:AVAudioSessionCategoryPlayback error:nil];
+                dispatch_async(dispatch_get_main_queue(), ^{ [movie.player play]; });
+            });
+            return;
+        }
         PVListen *player = [[PVListen alloc] initWithFile:r.file name:r.name date:r.date canPlay:^BOOL{
             return !PVRecorder.shared.recording;
         }];
         PVPresentDetached(player,nil);
     }]];
+    if (r.video)
+        [s addAction:[UIAlertAction actionWithTitle:@"Lưu vào Ảnh" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+            PVSaveLocalMovie(r.file,NO,^(BOOL ok, NSString *text) {
+                dispatch_async(dispatch_get_main_queue(), ^{ [PVBookUI toast:text.length ? text : ok ? @"Đã lưu vào Ảnh" : @"Không lưu được"]; });
+            });
+        }]];
     [s addAction:[UIAlertAction actionWithTitle:@"Lưu vào Tệp" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
         PVPresentDetached([[UIDocumentPickerViewController alloc] initForExportingURLs:@[ r.file ] asCopy:YES], nil);
     }]];
@@ -363,7 +418,7 @@ static void PVAskReply(UIViewController *from, void (^done)(BOOL on)) {
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 4; }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s {
-    if (s == 0) return 5;
+    if (s == 0) return 7;
     if (s == 1) return self.rules.count + 1;
     if (s == 2) return 2;
     return MAX(1, (NSInteger)PVAutoReply.shared.recentLog.count);
@@ -373,7 +428,7 @@ static void PVAskReply(UIViewController *from, void (^done)(BOOL on)) {
 }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
     if (s == 0) return @"Trả lời tin 1-1 ngay khi Zalo xuống nền (bấm nút Home hoặc vuốt về màn hình chính), không cần chờ. Đừng vuốt tắt Zalo trong đa nhiệm, khởi động lại máy cũng phải mở Zalo lại. Trong lúc đó bạn bè có thể thấy bạn đang hoạt động. Mỗi người một lần trong khoảng chờ, không trả lời nhóm. Hao pin hơn; nhạc ở app khác vẫn phát bình thường.";
-    if (s == 1) return @"Tin của khách có chứa một cụm từ khoá thì gửi câu tương ứng; không khớp thì gửi tin vắng mặt. Cách nhau bằng dấu phẩy, không phân biệt dấu.";
+    if (s == 1) return @"Mỗi câu có từ khoá riêng, gửi kèm được ảnh, video, tệp và tắt riêng được. Một tin khớp nhiều câu thì chỉ gửi câu khớp sát nhất.";
     return nil;
 }
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
@@ -401,6 +456,21 @@ static void PVAskReply(UIViewController *from, void (^done)(BOOL on)) {
         c.detailTextLabel.text = PVBizHoursSummary();
         c.imageView.image = PVTile(@"clock.fill");
         c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    } else if (ip.section == 0 && ip.row == 5) {
+        UISwitch *sw = [UISwitch new];
+        sw.onTintColor = PVOrange();
+        sw.on = [self.d boolForKey:PVReplyKeyOnlyRules];
+        [sw addTarget:self action:@selector(toggleOnlyRules:) forControlEvents:UIControlEventValueChanged];
+        c.accessoryView = sw;
+        c.selectionStyle = UITableViewCellSelectionStyleNone;
+        c.textLabel.text = @"Chỉ trả lời khi khớp từ khoá";
+        c.detailTextLabel.text = @"Tin không khớp thì im lặng, không gửi tin vắng mặt";
+        c.imageView.image = PVTile(@"key.fill");
+    } else if (ip.section == 0 && ip.row == 6) {
+        c.textLabel.text = @"AI tự trả lời";
+        c.detailTextLabel.text = PVAIAlone() ? @"Đang bật: tin không khớp từ khoá thì AI trả lời" : @"Đang tắt. Chạm để nối AI và bật";
+        c.imageView.image = PVTile(@"sparkles");
+        c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     } else if (ip.section == 0 && ip.row == 3) {
         UISwitch *sw = [UISwitch new];
         sw.onTintColor = PVOrange();
@@ -424,8 +494,17 @@ static void PVAskReply(UIViewController *from, void (^done)(BOOL on)) {
         } else {
             NSDictionary *r = self.rules[ip.row];
             c.textLabel.text = r[@"keywords"];
-            c.detailTextLabel.text = r[@"text"];
+            BOOL off = [r[@"off"] boolValue];
+            NSString *files = PVReplyContents(r), *how = @[ @"", @"đúng hẳn", @"bắt đầu bằng" ][MIN(2, MAX(0, [r[@"match"] integerValue]))];
+            NSMutableArray *more = [NSMutableArray array];
+            if (off) [more addObject:@"Đang tắt"];
+            if (how.length) [more addObject:[@"Khớp " stringByAppendingString:how]];
+            if (files.length) [more addObject:[@"Kèm " stringByAppendingString:files]];
+            NSString *say = PVReplyText(r), *extra = [more componentsJoinedByString:@" · "];
+            c.detailTextLabel.text = say.length && extra.length ? [NSString stringWithFormat:@"%@\n%@", say, extra] : say.length ? say : extra;
             c.imageView.image = PVTile(@"key.fill");
+            c.imageView.alpha = off ? .4 : 1; c.textLabel.textColor = off ? UIColor.secondaryLabelColor : UIColor.labelColor;
+            c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         }
     } else if (ip.section == 2 && ip.row == 1) {
         c.textLabel.text = @"Gửi thử tin vắng mặt vào chat đang mở";
@@ -445,6 +524,7 @@ static void PVAskReply(UIViewController *from, void (^done)(BOOL on)) {
     return c;
 }
 
+- (void)toggleOnlyRules:(UISwitch *)sw { [self.d setBool:sw.on forKey:PVReplyKeyOnlyRules]; }
 - (void)toggleAlways:(UISwitch *)sw { [self.d setBool:sw.on forKey:PVReplyKeyAlways]; if (sw.on) [PVAutoReply.shared forgetReplied]; }
 
 - (void)toggle:(UISwitch *)sw {
@@ -469,7 +549,9 @@ static void PVAskReply(UIViewController *from, void (^done)(BOOL on)) {
 
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [t deselectRowAtIndexPath:ip animated:YES];
-    if (ip.section == 0 && ip.row == 4) {
+    if (ip.section == 0 && ip.row == 6) {
+        [self.navigationController pushViewController:PVAIController() animated:YES];
+    } else if (ip.section == 0 && ip.row == 4) {
         [self.navigationController pushViewController:[PVBizPlus hoursController] animated:YES];
     } else if (ip.section == 0 && ip.row == 1) {
         [self editWithTitle:@"Tin vắng mặt" fields:@[ [self.d stringForKey:PVReplyKeyAway] ?: @"" ] placeholders:@[ @"Nội dung" ] done:^(NSArray *v) {
@@ -487,18 +569,19 @@ static void PVAskReply(UIViewController *from, void (^done)(BOOL on)) {
         s.popoverPresentationController.sourceView = [t cellForRowAtIndexPath:ip];
         [self presentViewController:s animated:YES completion:nil];
     } else if (ip.section == 1) {
-        NSMutableArray *rules = [self.rules mutableCopy];
-        BOOL adding = ip.row == (NSInteger)rules.count;
-        NSDictionary *r = adding ? @{} : rules[ip.row];
-        [self editWithTitle:adding ? @"Thêm câu trả lời" : @"Sửa câu trả lời"
-                     fields:@[ r[@"keywords"] ?: @"", r[@"text"] ?: @"" ]
-               placeholders:@[ @"Từ khoá, ví dụ: giá, bao nhiêu", @"Câu trả lời" ]
-                       done:^(NSArray *v) {
-            if (![v[0] length] || ![v[1] length]) return;
-            NSDictionary *n = @{ @"keywords" : v[0], @"text" : v[1] };
-            if (adding) [rules addObject:n]; else rules[ip.row] = n;
-            [self.d setObject:rules forKey:PVReplyKeyRules];
-        }];
+        BOOL adding = ip.row == (NSInteger)self.rules.count;
+        NSDictionary *old = adding ? nil : self.rules[ip.row];
+        __weak typeof(self) weak = self;
+        [self.navigationController pushViewController:PVReplyEditor(old, ^(NSDictionary *rule) {
+            typeof(self) me = weak; if (!me) return;
+            NSMutableArray *rules = [me.rules mutableCopy];
+            NSUInteger at = old ? [rules indexOfObject:old] : NSNotFound;      // the list may have changed meanwhile
+            if (rule && at == NSNotFound) [rules addObject:rule];
+            else if (rule) rules[at] = rule;
+            else if (at != NSNotFound) [rules removeObjectAtIndex:at];
+            [me.d setObject:rules forKey:PVReplyKeyRules];
+            PVReplyTidy(rules);
+        }) animated:YES];
     } else if (ip.section == 2 && ip.row == 1) {
         NSString *thread = PVChat.threadId;
         if (!thread.length) { [PVBookUI toast:@"Mở một cuộc trò chuyện trước"]; return; }
@@ -522,6 +605,7 @@ static void PVAskReply(UIViewController *from, void (^done)(BOOL on)) {
     NSMutableArray *rules = [self.rules mutableCopy];
     [rules removeObjectAtIndex:ip.row];
     [self.d setObject:rules forKey:PVReplyKeyRules];
+    PVReplyTidy(rules);
     [t reloadData];
 }
 @end
@@ -569,6 +653,16 @@ static void PVAskReply(UIViewController *from, void (^done)(BOOL on)) {
 }
 @end
 
+NSString *PVSafeLog(void) {
+    NSString *raw = PVLogText();
+    // Zalo's extensions (notifications, sharing) log through the
+    // compat layer into the shared container it maps the App Group to.
+    NSURL *grp = [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:@"group.vn.com.vng.zingalo"];
+    NSString *ext = grp ? PVLogRead([grp.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"zalopv-compat.log"]) : nil;
+    if (ext.length) raw = [(raw ?: @"") stringByAppendingString:ext];
+    return [[PVLessOfIt(PVPublicDiagnostics(raw)) stringByAppendingString:[PVXUIDump() stringByAppendingString:PVXButtonDump()]] stringByAppendingString:PVUNoticeReport()];
+}
+
 @interface PVRootController : PVMenuController
 @end
 @implementation PVRootController { BOOL _chat, _readingLog; }
@@ -608,6 +702,13 @@ static void PVAskReply(UIViewController *from, void (^done)(BOOL on)) {
             if (!on) [d setBool:NO forKey:PVRecKeyEnabled];
             else if (weak) PVAskRecord(weak, ^(BOOL yes) { [weak refreshSoon]; });
         }],
+        [PVMenuItem toggle:@"Ghi hình cuộc gọi video" symbol:@"video.fill" tone:PVToneRed detail:nil isOn:^BOOL{ return [d boolForKey:PVRecKeyVideo]; } flip:^(BOOL on) {
+            if (!on) [d setBool:NO forKey:PVRecKeyVideo];
+            else if (weak) PVAskFilm(weak, ^(BOOL yes) { [weak refreshSoon]; });
+        }],
+        [PVMenuItem toggle:@"Gọi Zalo không lẫn Messenger" symbol:@"phone.arrow.down.left.fill" tone:PVToneGreen detail:PVCallsShareName() ? @"Chuông trong Zalo, không hiện màn hình gọi của iPhone" : @"Máy này không cần: Zalo ký tên riêng" isOn:^BOOL{ return PVCallsShareName() && (![d objectForKey:PVOwnCallsKey] || [d boolForKey:PVOwnCallsKey]); } flip:^(BOOL on) {
+            [d setBool:on forKey:PVOwnCallsKey];
+        }],
         [PVMenuItem toggle:@"Giữ chạy nền (tốn pin)" symbol:@"moon.zzz.fill" tone:PVToneTeal detail:nil isOn:^BOOL{ return [d boolForKey:PVNotifyKeyBackground]; } flip:^(BOOL on) {
             [d setBool:on forKey:PVNotifyKeyBackground];
             if (on) [UNUserNotificationCenter.currentNotificationCenter requestAuthorizationWithOptions:UNAuthorizationOptionAlert | UNAuthorizationOptionSound | UNAuthorizationOptionBadge completionHandler:^(BOOL g, NSError *e) {
@@ -630,11 +731,33 @@ static NSString *PVCount(NSUInteger n, NSString *unit) { return n ? [NSString st
             go(@"Gửi mẫu", @"text.bubble.fill", PVToneBlue, nil, ^{ return [PVBookUI templatesControllerPicking:YES]; }),
             go(@"Gửi sản phẩm", @"shippingbox.fill", PVToneTeal, nil, ^{ return [PVBizPlus catalogControllerPicking:YES]; }), nil];
         UIViewController *chat = PVChat.current;
+        if (chat) {
+            __weak UIViewController *target = chat;
+            [now insertObject:[PVMenuItem row:@"Gửi ảnh gốc" symbol:@"photo.on.rectangle.angled" tone:PVToneBlue value:@"dạng tệp" tap:^(UIView *from) {
+                [weak dismissViewControllerAnimated:YES completion:^{ if (target) [PVOriginal offerFrom:target]; }];
+            }] atIndex:0];
+        }
         if ([PVVoice canSendFrom:chat]) {
             __weak UIViewController *open = chat;
             [now insertObject:[PVMenuItem row:@"Gửi giọng nói" symbol:@"waveform" tone:PVTonePink value:@"video, nhạc" tap:^(UIView *from) {
                 [weak dismissViewControllerAnimated:YES completion:^{ if (open) [PVVoice offerFrom:open]; }];
             }] atIndex:0];
+        }
+        NSString *verb = PVChat.isGroup ? nil : PVOAVerb(PVChat.threadId), *oa = PVChat.threadId, *oaName = PVChat.displayName;
+        if (verb) [now insertObject:[PVMenuItem row:verb symbol:@"nosign" tone:PVToneRed value:nil tap:^(UIView *from) {
+            [weak dismissViewControllerAnimated:YES completion:^{ PVOAFlip(oa, oaName); }];
+        }] atIndex:0];
+        if (PVAIState() && !PVChat.isGroup) [now insertObject:[PVMenuItem row:@"Học từ chat này" symbol:@"brain.head.profile" tone:PVTonePurple value:nil tap:^(UIView *from) {
+            [weak dismissViewControllerAnimated:YES completion:^{ PVAILearnFromChat(); }];
+        }] atIndex:0];
+        if (!verb || PVAIState()) [now insertObject:[PVMenuItem row:@"AI soạn trả lời" symbol:@"sparkles" tone:PVTonePurple value:nil tap:^(UIView *from) {
+            [weak dismissViewControllerAnimated:YES completion:^{ PVAIWrite(nil); }];
+        }] atIndex:0];
+        PVMenuItem *lock = PVLockItem();
+        if (lock) {
+            void (^flip)(UIView *) = lock.tap;
+            lock.tap = ^(UIView *from) { [weak dismissViewControllerAnimated:YES completion:^{ flip(nil); }]; };
+            [now addObject:lock];
         }
         if (!PVChat.isGroup) [now addObject:go(cust ? @"Hồ sơ khách" : @"Lưu khách", cust ? @"person.text.rectangle.fill" : @"person.badge.plus", PVToneOrange, nil, ^{ return [PVBookUI controllerForCurrentChat]; })];
         [all addObject:[PVMenuSection title:[@"Đang chat: " stringByAppendingString:PVChat.displayName ?: @""] style:PVMenuShortcuts items:now footer:nil]];
@@ -644,7 +767,9 @@ static NSString *PVCount(NSUInteger n, NSString *unit) { return n ? [NSString st
     PVMenuItem *change = [PVMenuItem row:@"Đổi tài khoản Zalo" symbol:@"person.2.circle.fill" tone:PVToneBlue
         value:signedIn > 1 ? [NSString stringWithFormat:@"%lu tài khoản", (unsigned long)signedIn] : nil
         tap:^(UIView *from) { PVAccountsPresent(weak); }];
-    [all addObject:[PVMenuSection title:nil style:PVMenuRows items:@[ change ] footer:nil]];
+    NSArray *news = PVHelpNews(self);
+    if (news.count) [all insertObject:[PVMenuSection title:nil style:PVMenuRows items:news footer:nil] atIndex:0];
+    [all addObject:[PVMenuSection title:nil style:PVMenuRows items:@[ change, go(@"Hỏi đáp", @"questionmark.bubble.fill", PVToneOrange, nil, ^{ return PVHelpController(); }) ] footer:nil]];
     [all addObject:[PVMenuSection title:@"Bật tắt nhanh" style:PVMenuTiles items:[self tiles] footer:nil]];
     [all addObject:[PVMenuSection title:@"Bán hàng" style:PVMenuShortcuts items:@[
         go(@"Sổ khách", @"person.2.fill", PVToneOrange, PVCount(PVBook.shared.customers.count, @"khách"), ^{ return [PVBookUI customersController]; }),
@@ -657,6 +782,7 @@ static NSString *PVCount(NSUInteger n, NSString *unit) { return n ? [NSString st
     [all addObject:[PVMenuSection title:@"Tin nhắn và cuộc gọi" style:PVMenuRows items:@[
         go(@"Tin đã bị thu hồi", @"tray.full.fill", PVToneOrange, PVCount(PVAntiRecall.shared.records.count, @"tin"), ^{ return [PVAntiRecall archiveController]; }),
         go(@"Cài đặt tự trả lời", @"arrowshape.turn.up.left.fill", PVToneBlue, nil, ^UIViewController *{ return [PVAutoReplyController new]; }),
+        go(@"Trợ lý AI", @"sparkles", PVTonePurple, PVAIState(), ^{ return PVAIController(); }),
         go(@"Dịch tin nhắn", @"character.bubble.fill", PVToneTeal, nil, ^{ return PVTranslateController(); }),
         go(@"Bản ghi âm cuộc gọi", @"waveform", PVToneRed, nil, ^UIViewController *{ return [PVRecordsController new]; }),
         go(@"Tải ảnh, video, Story", @"arrow.down.circle.fill", PVToneGreen, PVCount(PVMedia.shared.recentVideos.count, @"video"), ^{ return [PVMedia videosController]; }),
@@ -673,11 +799,15 @@ static NSString *PVCount(NSUInteger n, NSString *unit) { return n ? [NSString st
     test.leaves = log.leaves = NO;
     [all addObject:[PVMenuSection title:@"Riêng tư và dữ liệu" style:PVMenuRows items:@[
         go(@"Riêng tư", @"lock.fill", PVTonePurple, nil, ^{ return PVXPrivacyController(); }),
+        go(@"Quảng cáo từ OA", @"nosign", PVToneRed, nil, ^{ return PVOAController(); }),
         go(@"Sao lưu và khôi phục", @"archivebox.fill", PVToneGreen, nil, ^{ return PVXBackupController(); }),
+        go(@"Dọn bộ nhớ đệm", @"trash.fill", PVToneOrange, nil, ^{ return PVCleanController(); }),
+        go(@"Đặt lại mặc định", @"arrow.counterclockwise", PVToneRed, nil, ^{ return PVResetController(); }),
     ] footer:nil]];
     [all addObject:[PVMenuSection title:@"Khác" style:PVMenuRows items:@[
+        go(@"Lịch âm", @"moon.stars.fill", PVToneRed, PVLunarToday(), ^{ return PVLunarController(); }),
         go(@"Nút mở nhanh", @"hand.tap.fill", PVToneOrange, nil, ^UIViewController *{ return [PVButtonsController new]; }),
-        test, log,
+        test, go(@"Gửi báo lỗi cho iOSVN", @"paperplane.fill", PVToneBlue, nil, ^{ return PVReportController(); }), log,
         go(@"Giới thiệu", @"info", PVToneGray, PVVersion(), ^UIViewController *{ return [PVAboutController new]; }),
     ] footer:@"Mở lại màn hình này: giữ lâu thanh tab. Giữ ở tab Cá nhân thì ra bảng đổi tài khoản."]];
     return all;
@@ -687,13 +817,7 @@ static NSString *PVCount(NSUInteger n, NSString *unit) { return n ? [NSString st
     _readingLog = YES;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
         @autoreleasepool {
-            NSString *raw = PVLogText();
-            // Zalo's extensions (notifications, sharing) log through the
-            // compat layer into the shared container it maps the App Group to.
-            NSURL *grp = [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:@"group.vn.com.vng.zingalo"];
-            NSString *ext = grp ? PVLogRead([grp.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"zalopv-compat.log"]) : nil;
-            if (ext.length) raw = [(raw ?: @"") stringByAppendingString:ext];
-            NSString *safe = [[PVPublicDiagnostics(raw) stringByAppendingString:PVXUIDump()] stringByAppendingString:PVUNoticeReport()];
+            NSString *safe = PVSafeLog();
             dispatch_async(dispatch_get_main_queue(), ^{
                 self->_readingLog = NO;
                 if (!self.viewIfLoaded.window || self.presentedViewController ||
@@ -723,6 +847,37 @@ static NSString *PVCount(NSUInteger n, NSString *unit) { return n ? [NSString st
 }
 @end
 
+// The pages an answer of Hỏi đáp may lead to; remote/ky.js reads the names here.
+UIViewController *PVPageNamed(NSString *name, NSString **title) {
+    static NSDictionary<NSString *, NSArray *> *pages; static dispatch_once_t once;
+    dispatch_once(&once, ^{ pages = @{
+        @"sao-luu": @[ @"Sao lưu và khôi phục", ^{ return PVXBackupController(); } ],
+        @"quang-cao-oa": @[ @"Quảng cáo từ OA", ^UIViewController *{ return PVOAController(); } ],
+        @"google-drive": @[ @"Google Drive", ^UIViewController *{ return PVDriveController(); } ],
+        @"rieng-tu": @[ @"Riêng tư", ^{ return PVXPrivacyController(); } ],
+        @"giao-dien": @[ @"Hình nền và kính", ^{ return PVXLookController(); } ],
+        @"phong-chu": @[ @"Phông chữ và cỡ chữ", ^{ return PVFontPicker(); } ],
+        @"am-thanh": @[ @"Nhạc chuông và cuộc gọi", ^{ return PVStyleController(); } ],
+        @"tu-tra-loi": @[ @"Cài đặt tự trả lời", ^UIViewController *{ return [PVAutoReplyController new]; } ],
+        @"tro-ly-ai": @[ @"Trợ lý AI", ^{ return PVAIController(); } ],
+        @"dich": @[ @"Dịch tin nhắn", ^{ return PVTranslateController(); } ],
+        @"thu-hoi": @[ @"Tin đã bị thu hồi", ^{ return [PVAntiRecall archiveController]; } ],
+        @"ghi-am": @[ @"Bản ghi âm cuộc gọi", ^UIViewController *{ return [PVRecordsController new]; } ],
+        @"tai-ve": @[ @"Tải ảnh, video, Story", ^{ return [PVMedia videosController]; } ],
+        @"don-dep": @[ @"Dọn bộ nhớ đệm", ^{ return PVCleanController(); } ],
+        @"so-khach": @[ @"Sổ khách", ^{ return [PVBookUI customersController]; } ],
+        @"mau": @[ @"Mẫu trả lời", ^{ return [PVBookUI templatesControllerPicking:NO]; } ],
+        @"gui-nhan": @[ @"Gửi theo nhãn", ^{ return [PVBizPlus broadcastController]; } ],
+        @"nut-mo": @[ @"Nút mở nhanh", ^UIViewController *{ return [PVButtonsController new]; } ],
+        @"dat-lai": @[ @"Đặt lại mặc định", ^{ return PVResetController(); } ],
+        @"bao-loi": @[ @"Báo lỗi", ^{ return PVReportController(); } ],
+    }; });
+    NSArray *page = [name isKindOfClass:NSString.class] ? pages[name] : nil;
+    if (!page) return nil;
+    if (title) *title = page[0];
+    return ((UIViewController *(^)(void))page[1])();
+}
+
 #pragma mark - Recording pill
 
 @interface PVPillWindow : UIWindow
@@ -737,6 +892,7 @@ static NSString *PVCount(NSUInteger n, NSString *unit) { return n ? [NSString st
 /// A small dark capsule: a red dot that breathes and the time. It says what it
 /// is for three seconds, then keeps out of the way of the call screen.
 @interface PVRecPill : UIControl
+- (void)showReady;                   // nothing is recorded yet, a touch starts it
 - (void)showSeconds:(int)seconds;
 @end
 @implementation PVRecPill { UIView *_dot; UILabel *_text; }
@@ -771,6 +927,12 @@ static NSString *PVCount(NSUInteger n, NSString *unit) { return n ? [NSString st
     self.accessibilityTraits = UIAccessibilityTraitButton;
     return self;
 }
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    BOOL glass = PVXGlassPill(self, 15);
+    self.backgroundColor = glass ? UIColor.clearColor : [UIColor colorWithWhite:0.07 alpha:0.82];
+    self.layer.borderWidth = glass ? 0 : 0.5;
+}
 - (void)didMoveToWindow {
     [super didMoveToWindow];
     [_dot.layer removeAllAnimations];
@@ -783,11 +945,17 @@ static NSString *PVCount(NSUInteger n, NSString *unit) { return n ? [NSString st
 // Small to look at, still easy to hit.
 - (BOOL)pointInside:(CGPoint)p withEvent:(UIEvent *)e { return CGRectContainsPoint(CGRectInset(self.bounds, -12, -9), p); }
 - (void)setHighlighted:(BOOL)on { [super setHighlighted:on]; self.alpha = on ? 0.6 : 1; }
+- (void)showReady {
+    [_dot.layer removeAllAnimations];
+    _text.text = PVRecorder.shared.starting ? @"Đang mở…" : @"Ghi";
+    self.accessibilityLabel = @"Ghi cuộc gọi này từ bây giờ";
+}
 - (void)showSeconds:(int)s {
     NSString *time = s >= 3600 ? [NSString stringWithFormat:@"%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60]
                                : [NSString stringWithFormat:@"%d:%02d", s / 60, s % 60];
-    _text.text = s < 3 ? @"Đang ghi âm" : time;
-    self.accessibilityLabel = [@"Đang ghi âm cuộc gọi, " stringByAppendingString:time];
+    BOOL film = PVRecorder.shared.filming;
+    _text.text = s < 3 ? (film ? @"Đang ghi hình" : @"Đang ghi âm") : film ? [@"Hình " stringByAppendingString:time] : time;
+    self.accessibilityLabel = [film ? @"Đang ghi hình cuộc gọi, " : @"Đang ghi âm cuộc gọi, " stringByAppendingString:time];
 }
 @end
 
@@ -795,6 +963,8 @@ static NSString *PVCount(NSUInteger n, NSString *unit) { return n ? [NSString st
     PVPillWindow *_pill;
     PVRecPill *_label;
     NSTimer *_tick;
+    NSLayoutConstraint *_top;
+    BOOL _offers;                                // the pill stands for "start", not for a recording
 }
 
 + (instancetype)shared {
@@ -818,7 +988,10 @@ static NSString *PVCount(NSUInteger n, NSString *unit) { return n ? [NSString st
 }
 
 - (void)refresh {
-    if (PVRecorder.shared.heard) [self showPill]; else [self hidePill];
+    BOOL offers = PVRecorder.shared.ready || PVRecorder.shared.starting;
+    if (_pill && offers != _offers) [self hidePill];
+    _offers = offers;
+    if (PVRecorder.shared.heard || offers) { [self showPill]; [self tick]; } else [self hidePill];
 }
 
 - (void)showPill {
@@ -838,14 +1011,26 @@ static NSString *PVCount(NSUInteger n, NSString *unit) { return n ? [NSString st
     [root.view addSubview:_label];
     [NSLayoutConstraint activateConstraints:@[
         [_label.centerXAnchor constraintEqualToAnchor:root.view.centerXAnchor],
-        [_label.topAnchor constraintEqualToAnchor:root.view.safeAreaLayoutGuide.topAnchor constant:2],
+        _top = [_label.topAnchor constraintEqualToAnchor:root.view.safeAreaLayoutGuide.topAnchor constant:PVStyleCallPageShown() ? 62 : 2],
     ]];
     _pill.hidden = NO;
     [self tick];
     _tick = [NSTimer scheduledTimerWithTimeInterval:1 target:self selector:@selector(tick) userInfo:nil repeats:YES];
 }
 
+// On the call page Zalo has its name and "HD" at the top: below those, above the picture.
+- (void)stepAside {
+    CGFloat want = PVStyleCallPageShown() ? 62 : 2;
+    if (!_top || _top.constant == want) return;
+    _top.constant = want;
+    if (UIAccessibilityIsReduceMotionEnabled()) return;
+    [UIView animateWithDuration:.25 animations:^{ [self->_pill.rootViewController.view layoutIfNeeded]; }];
+}
+
 - (void)tick {
+    [self stepAside];
+    if (_offers) { [_label showReady]; return; }
+    [PVRecorder.shared filmIfVideo];
     NSDate *since = PVRecorder.shared.recordingSince;
     int s = since ? (int)-since.timeIntervalSinceNow : 0;
     [_label showSeconds:s];
@@ -853,11 +1038,26 @@ static NSString *PVCount(NSUInteger n, NSString *unit) { return n ? [NSString st
 
 - (void)hidePill {
     [_tick invalidate]; _tick = nil;
-    _pill.hidden = YES; _pill = nil; _label = nil;
+    _pill.hidden = YES; _pill = nil; _label = nil; _top = nil;
 }
 
 - (void)pillTapped {
+    if (_offers) {
+        if (PVRecorder.shared.starting) return;
+        if (!PVCallHasVideo()) { [PVRecorder.shared recordNow:NO]; return; }
+        UIAlertController *ask = [UIAlertController alertControllerWithTitle:@"Ghi từ bây giờ" message:@"Đầu bên kia nghe tiếng bíp báo." preferredStyle:UIAlertControllerStyleActionSheet];
+        [ask addAction:[UIAlertAction actionWithTitle:@"Cả hình lẫn tiếng" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { [PVRecorder.shared recordNow:YES]; }]];
+        [ask addAction:[UIAlertAction actionWithTitle:@"Chỉ tiếng" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { [PVRecorder.shared recordNow:NO]; }]];
+        [ask addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+        ask.popoverPresentationController.sourceView = _label;
+        [PVTopController() presentViewController:ask animated:YES completion:nil];
+        return;
+    }
     UIAlertController *s = [UIAlertController alertControllerWithTitle:@"Đang ghi âm cuộc gọi" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    BOOL film = PVRecorder.shared.filming;
+    if (film || PVCallHasVideo()) [s addAction:[UIAlertAction actionWithTitle:film ? @"Dừng ghi hình, vẫn ghi tiếng" : @"Ghi cả hình" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        [PVRecorder.shared film:!film];
+    }]];
     [s addAction:[UIAlertAction actionWithTitle:@"Dừng ghi cuộc này" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
         [PVRecorder.shared stopCurrent];
     }]];

@@ -29,13 +29,48 @@ NSString *PVLogStamp(NSDate *date) {
             t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec];
 }
 
+// The export only lets known lines out, yet the file itself lay in the app's folder with names
+// of chats in it. Numbers long enough to be an account, a chat or a message are not kept.
+static NSString *scrubbed(NSString *line) {
+    const char *c = line.UTF8String;
+    int run = 0; BOOL look = NO;
+    for (const char *p = c; p && *p && !look; p++) {
+        BOOL hex = (*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'f') || (*p >= 'A' && *p <= 'F');
+        run = hex ? run + 1 : 0;
+        look = run >= 9 || *p == '@' || (*p == ':' && p[1] == '/' && p[2] == '/');
+    }
+    if (!look) return line;
+    static NSArray<NSArray *> *rules; static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSMutableArray *made = [NSMutableArray array];
+        for (NSArray *rule in @[ @[ @"(https?://[^/\\s?#]+)[^\\s]*", @"$1/…" ], @[ @"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+", @"<email>" ],
+                                 @[ @"(?<![0-9A-Za-z+x])(?=[a-f]*[0-9])[0-9a-f]{16,}(?![0-9A-Za-z])", @"<mã>" ], @[ @"(?<![=x0-9A-Fa-f-])[0-9]{9,}", @"<số>" ] ]) {
+            NSRegularExpression *rx = [NSRegularExpression regularExpressionWithPattern:rule[0] options:0 error:nil];
+            if (rx) [made addObject:@[ rx, rule[1] ]];
+        }
+        rules = made;
+    });
+    for (NSArray *rule in rules)
+        line = [(NSRegularExpression *)rule[0] stringByReplacingMatchesInString:line options:0 range:NSMakeRange(0, line.length) withTemplate:rule[1]];
+    return line;
+}
+// What earlier versions wrote down goes, once.
+static void forgetOld(void) {
+    static NSString *const key = @"pv.log.scrubbed";
+    if ([NSUserDefaults.standardUserDefaults boolForKey:key]) return;
+    [NSUserDefaults.standardUserDefaults setBool:YES forKey:key];
+    [NSFileManager.defaultManager removeItemAtURL:PVLogFile() error:nil];
+    [NSFileManager.defaultManager removeItemAtURL:PVOldLogFile() error:nil];
+}
+
 void PVLog(NSString *fmt, ...) {
     va_list ap; va_start(ap, fmt);
     NSString *line = [[NSString alloc] initWithFormat:fmt arguments:ap];
     va_end(ap);
+    line = scrubbed(line);
     NSLog(@"[PVZalo] %@", line);
     static dispatch_queue_t q; static dispatch_once_t once;
-    dispatch_once(&once, ^{ q = dispatch_queue_create("pv.log", DISPATCH_QUEUE_SERIAL); });
+    dispatch_once(&once, ^{ q = dispatch_queue_create("pv.log", DISPATCH_QUEUE_SERIAL); dispatch_async(q, ^{ forgetOld(); }); });
     // A date written as is follows the phone's own clock setting: "3:44:49 CH" on a phone
     // set to twelve hours. The export did not know that shape and left every line out.
     NSString *stamped = [NSString stringWithFormat:@"%@ %@\n", PVLogStamp(NSDate.date), line];

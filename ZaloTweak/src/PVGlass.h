@@ -32,6 +32,10 @@ FOUNDATION_EXPORT void PVGlassBubbleCell(UIView *cell);
 FOUNDATION_EXPORT void PVGlassBubble(UIButton *bubble);
 /// The chat's title bar gets its own glass capsule; other screens lose it.
 FOUNDATION_EXPORT void PVGlassChatBar(UIViewController *vc);
+/// A chat closes: its capsule stays while it draws in to the list's search field.
+FOUNDATION_EXPORT BOOL PVGlassBarStay(UINavigationBar *bar);
+FOUNDATION_EXPORT void PVGlassBarGive(UINavigationBar *bar, UIView *field, NSArray *discs);
+FOUNDATION_EXPORT NSString *PVGlassBarState(UINavigationBar *bar);
 /// After a screen lays out: glass pills behind the buttons in its header.
 FOUNDATION_EXPORT void PVGlassHeader(UIViewController *vc);
 FOUNDATION_EXPORT void PVGlassPrune(void);

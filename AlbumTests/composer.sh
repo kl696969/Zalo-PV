@@ -16,6 +16,14 @@ import plistlib
 with open('build/Composer.app/Info.plist','wb') as f:
     plistlib.dump(dict(CFBundleIdentifier='com.iosvn.testing.composer',CFBundleName='Composer',CFBundleExecutable='Composer',CFBundlePackageType='APPL',CFBundleVersion='1',CFBundleShortVersionString='1.0',NSAppTransportSecurity={'NSAllowsLocalNetworking':True},MinimumOSVersion='15.1',UILaunchScreen={}),f)
 PY
+mkdir -p build/Original.app
+python3 - <<'PY'
+import plistlib
+with open('build/Original.app/Info.plist','wb') as f:
+    plistlib.dump(dict(CFBundleIdentifier='com.iosvn.testing.original', CFBundleName='Original', CFBundleExecutable='Original', CFBundlePackageType='APPL',CFBundleVersion='1',CFBundleShortVersionString='1.0',MinimumOSVersion='15.1',UILaunchScreen={},NSPhotoLibraryUsageDescription='Test image picker'),f)
+PY
+xcrun --sdk iphonesimulator clang -isysroot "$(xcrun --sdk iphonesimulator --show-sdk-path)" -target "$(uname -m)-apple-ios15.1-simulator" -fobjc-arc -Wno-deprecated-declarations -Wno-incomplete-implementation -IZaloTweak/src AlbumTests/OriginalCheck.m -framework CallKit -framework ImageIO -framework PhotosUI -framework CoreGraphics -framework QuartzCore -framework UniformTypeIdentifiers -framework AVKit -framework UIKit -framework Foundation -framework AVFoundation -framework Photos -framework CoreMedia -o build/Original.app/Original
+codesign --force --sign - --timestamp=none build/Original.app
 xcrun --sdk iphonesimulator clang -isysroot "$(xcrun --sdk iphonesimulator --show-sdk-path)" -target "$(uname -m)-apple-ios15.1-simulator" -fobjc-arc -Wno-deprecated-declarations -Wno-incomplete-implementation -IZaloTweak/src AlbumTests/ComposerCheck.m AlbumTests/KeepCheck.m ZaloTweak/src/PVKeep.m ZaloTweak/src/PVComposer.m ZaloTweak/src/PVGlass.m ZaloTweak/src/PVInk.m -framework CallKit -framework Network -framework CoreText -framework ImageIO -framework PhotosUI -framework CoreGraphics -framework QuartzCore -framework UniformTypeIdentifiers -framework AVKit -framework UIKit -framework Foundation -framework AVFoundation -framework Photos -framework CoreMedia -o "$app/Composer"
 wait "$install"
 ff="$(build/env/bin/python -c 'import imageio_ffmpeg;print(imageio_ffmpeg.get_ffmpeg_exe())')"
@@ -32,6 +40,17 @@ server=$!
 trap 'kill "$server" || true; xcrun simctl shutdown "$device" || true' EXIT
 codesign --force --sign - --timestamp=none "$app"
 xcrun simctl bootstatus "$device" -b
+xcrun simctl install "$device" build/Original.app
+photos="$(xcrun simctl get_app_container "$device" com.iosvn.testing.original data)"
+xcrun simctl launch --stderr="$PWD/build/photos.log" "$device" com.iosvn.testing.original
+for _ in {1..160}; do
+  [[ -s "$photos/Documents/result" ]] && break
+  sleep .5
+done
+cat "$photos/Documents/result" || true
+echo
+if ! grep -q '^PASS' "$photos/Documents/result"; then tail -40 build/photos.log; exit 1; fi
+xcrun simctl terminate "$device" com.iosvn.testing.original || true
 xcrun simctl install "$device" "$app"
 dir="$(xcrun simctl get_app_container "$device" "$id" data)"
 xcrun simctl launch --stderr="$PWD/build/check.log" "$device" "$id"

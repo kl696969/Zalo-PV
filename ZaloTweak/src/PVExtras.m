@@ -11,10 +11,17 @@
 #import "PVComposer.h"
 #import "PVStyle.h"
 #import "PVExtras.h"
+#import "PVDrive.h"
+#import "PVOAds.h"
 #import "PVHidden.h"
 #import "PVInk.h"
+#import "PVArt.h"
 #import "PVMenu.h"
 #import "PVUtility.h"
+#import "PVLock.h"
+#import "PVTools.h"
+#import "PVWallVideo.h"
+#import "PVSeal.h"
 #import "PVMedia.h"
 #import "../../ZaloCompat/PVPromo.h"
 #import "PVBookUI.h"
@@ -40,6 +47,7 @@ static NSString *const kChatFollows = @"pvx.chatfollows";  // BOOL: chats use th
 static NSString *const kWallDim = @"pvx.walldim";          // BOOL, default YES
 static NSString *const kAppWall = @"pvx.appwall";          // BOOL: whole-app wallpaper file present and on
 static NSString *const kAppWallDim = @"pvx.appwalldim";    // BOOL, default YES
+static NSString *const kCallWall = @"pvx.callwall";        // BOOL: the call page has its own wallpaper
 static NSString *const kRestore = @"pvx.restore";          // {stage, group} waiting for the next launch
 
 static NSUserDefaults *PVXD(void) { return NSUserDefaults.standardUserDefaults; }
@@ -56,6 +64,7 @@ static NSString *nameFrom(id entity, SEL sel) {
 }
 BOOL PVXPromoThread(id entity) {
     if (!entity) return NO;
+    if (PVOAHidesRow(entity)) return YES;
     if (PVMedia.shared.blockAds && PVIsPromoTitle(nameFrom(entity, NSSelectorFromString(@"_displayname")))) return YES;
     if (![NSUserDefaults.standardUserDefaults boolForKey:kNoMediaBox]) return NO;
     // The same question Zalo asks before it puts an account into Media Box.
@@ -64,7 +73,7 @@ BOOL PVXPromoThread(id entity) {
     return [list respondsToSelector:ask] && ((BOOL (*)(id, SEL, id, BOOL))objc_msgSend)(list, ask, entity, YES);
 }
 BOOL PVXPromoChat(id chat) {
-    return PVIsPromoTitle(nameFrom(chat, NSSelectorFromString(@"displayname")));
+    return PVIsPromoTitle(nameFrom(chat, NSSelectorFromString(@"displayname"))) || PVOAHidesChat(chat);
 }
 static BOOL noHistory;
 __attribute__((constructor)) static void PVXReadHistory(void) { noHistory = [NSUserDefaults.standardUserDefaults boolForKey:kNoHistory]; }
@@ -280,9 +289,18 @@ static NSURL *PVXGroup(void) {
     return [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:@"group.vn.com.vng.zingalo"];
 }
 
+/// Zalo keeps the videos played in a chat, and pictures seen there, only in these folders of
+/// Library/Caches. Its server drops them after a while, so they belong in a backup.
+static BOOL PVXSeenMedia(NSString *l) {
+    for (NSString *p in @[ @"library/caches/streamingcaches/chat", @"library/caches/streamingcaches/group", @"library/caches/uxthemes" ])
+        if ([l isEqualToString:p] || [l hasPrefix:[p stringByAppendingString:@"/"]]) return YES;
+    return NO;
+}
 /// Caches, logs and other things Zalo rebuilds by itself stay out of the backup.
 static BOOL PVXSkip(NSString *rel) {
     NSString *l = rel.lowercaseString;
+    if ([l isEqualToString:@"library/caches"] || [l isEqualToString:@"library/caches/streamingcaches"]) return NO;   // on the way there
+    if (PVXSeenMedia(l)) return [l hasSuffix:@".lock"];
     for (NSString *p in @[ @"library/caches", @"library/splashboard", @"library/webkit", @"library/saved application state",
                            @"library/cookies", @"library/httpstorages", @"library/logs", @"documents/logs", @"tmp",
                            @"library/pvrestore", @"documents/pvbackup", @"library/application support/pvappearance", @"library/application support/com.crashlytics",
@@ -375,7 +393,7 @@ static NSURL *PVXMakeBackup(NSString **problem, unsigned long long *bytesOut,
             if (!nameData.length || nameData.length > 0xFFFF) continue;
             FILE *i = fopen(src.fileSystemRepresentation, "rb");
             if (!i) continue;                                   // gone or locked: skip that one file
-            BOOL store = PVXStoreOnly(src);
+            BOOL store = PVXStoreOnly(src) || PVXSeenMedia([f[1] lowercaseString]);
             uint64_t offset = (uint64_t)ftello(o);
             uint8_t lh[30] = {0}, x[20] = {0};
             W32(lh, 0x04034b50); W16(lh + 4, 45); W16(lh + 6, 0x0800); W16(lh + 8, store ? 0 : 8);
@@ -453,7 +471,14 @@ static NSURL *PVXMakeBackup(NSString **problem, unsigned long long *bytesOut,
     }
     NSNumber *size = nil; [zip getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
     if (bytesOut) *bytesOut = size.unsignedLongLongValue;
+    unsigned videos = 0; unsigned long long weight = 0;
+    for (NSArray *f in files) {
+        NSString *l = [f[1] lowercaseString];
+        if (![l hasPrefix:@"library/caches/streamingcaches/"] && ![@[ @"mp4", @"mov" ] containsObject:l.pathExtension]) continue;
+        videos++; weight += [f[2] unsignedLongLongValue];
+    }
     PVLog(@"backup: made");
+    PVLog(@"backup: videos=%u mb=%llu", videos, weight >> 20);
     return zip;
 }
 
@@ -711,6 +736,7 @@ static void PVXSet(NSString *key, BOOL on) {
     if ([key isEqualToString:PVUKeyHideList]) [PVBookUI toast:@"Cuộn danh sách để áp dụng"];
     if ([key hasPrefix:@"pvx.hidetab"]) [PVBookUI toast:@"Thoát hẳn Zalỏ rồi mở lại để áp dụng"];
     if ([@[ kChatFollows, PVInboxGlassKey, PVInkKey ] containsObject:key]) { PVXRefreshSurfaces(); return; }
+    if ([key isEqualToString:PVLiquidLSKey]) { PVXLiquidLSChanged(); return; }
     if ([key hasPrefix:@"pvx.glass"]) [PVBookUI toast:@"Mở lại khung chat hoặc màn hình đó để thấy thay đổi"];
 }
 static PVMenuItem *PVXSwitch(NSString *title, NSString *symbol, PVTone tone, NSString *detail, NSString *key) {
@@ -752,6 +778,7 @@ static PVMenuItem *PVXShade(BOOL chat) {
     for (NSUInteger i = 0; i < 3; i++)
         [tabs addObject:PVXSwitch([@"Ẩn tab " stringByAppendingString:names[i]], signs[i], PVToneGray, nil, [NSString stringWithFormat:kHideTab, (unsigned long)i + 1])];
     __weak typeof(self) weak = self;
+    PVMenuItem *locks = [PVMenuItem row:@"Khoá trò chuyện" symbol:@"faceid" tone:PVTonePurple value:PVLockCount() ? [NSString stringWithFormat:@"%lu chat", (unsigned long)PVLockCount()] : nil tap:^(UIView *from) { PVLockOpenPage(weak); }];
     PVMenuItem *hidden = [PVMenuItem row:@"Trò chuyện ẩn" symbol:@"lock.fill" tone:PVTonePurple value:nil tap:^(UIView *from) { PVHiddenOpenPage(weak); }];
     return @[
         [PVMenuSection title:@"Với người khác" style:PVMenuRows items:@[
@@ -761,45 +788,63 @@ static PVMenuItem *PVXShade(BOOL chat) {
         [PVMenuSection title:@"Trên iPhone này" style:PVMenuRows items:@[
             PVXSwitch(@"Che màn hình khi đa nhiệm", @"rectangle.on.rectangle.slash", PVToneBlue, nil, kBlur),
             PVXSwitch(@"Che danh sách tin nhắn", @"text.redaction", PVToneBlue, @"Làm mờ ảnh, tên và nội dung", PVUKeyHideList),
+            PVXSwitch(@"Chụp được ảnh đại diện, ảnh bìa", @"camera.viewfinder", PVToneTeal, @"Zalo làm đen ảnh chụp màn hình hai loại này", PVFaceShotsKey),
             PVXSwitch(@"Hỏi lại trước khi gọi", @"phone.fill", PVToneGreen, nil, kCallConfirm),
             PVXSwitch(@"Ẩn hẳn mục Media Box", @"shippingbox.fill", PVToneGreen, @"Mất cả tin của trang ngân hàng, cửa hàng nằm trong đó", kNoMediaBox),
+        ] footer:nil],
+        [PVMenuSection title:@"Nhật ký" style:PVMenuRows items:@[
+            PVXSwitch(@"Giữ bình luận bị xoá", @"text.bubble.fill", PVToneOrange, @"Chỉ giữ được bình luận bạn đã xem trước khi bị xoá", @"pvrc.comments"),
         ] footer:nil],
         [PVMenuSection title:@"Tìm kiếm" style:PVMenuRows items:@[
             PVXSwitch(@"Không lưu lịch sử tìm kiếm", @"clock.arrow.circlepath", PVToneOrange, @"Ẩn cả những mục đã tìm trước đó", kNoHistory),
         ] footer:nil],
+        [PVMenuSection title:@"Khoá trò chuyện" style:PVMenuRows items:@[ locks ] footer:@"Khoá riêng từng chat bằng Face ID hoặc mã PIN. Chat vẫn nằm trong danh sách."],
         [PVMenuSection title:@"Trò chuyện ẩn" style:PVMenuRows items:@[ hidden ] footer:@"Giấu hẳn khỏi tìm kiếm, tắt thông báo và cuộc gọi, mở hoặc bỏ ẩn. Cần Face ID hoặc mật mã iPhone."],
         [PVMenuSection title:@"Thanh tab dưới" style:PVMenuRows items:tabs footer:@"Thử nghiệm. Đổi xong thoát hẳn Zalỏ rồi mở lại."],
     ];
 }
 @end
 
+// Three places for a wallpaper. A chat or call page with its own keeps it, whatever the whole
+// app shows; one without follows the app.
+typedef NS_ENUM(NSInteger, PVXWall) { PVXWallApp, PVXWallChat, PVXWallCall };
+static NSString *PVXWallKey(PVXWall w) { return w == PVXWallApp ? kAppWall : w == PVXWallChat ? kWall : kCallWall; }
+static NSURL *PVXWallPicture(PVXWall w) { return w == PVXWallApp ? PVXAppWallURL() : w == PVXWallChat ? PVXWallURL() : PVXCallWallURL(); }
+static NSURL *PVXWallFilm(PVXWall w) { return w == PVXWallApp ? PVXAppWallVideoURL() : w == PVXWallChat ? PVXWallVideoURL() : PVXCallWallVideoURL(); }
+static BOOL PVXWallOwn(PVXWall w) {
+    if (![PVXD() boolForKey:PVXWallKey(w)]) return NO;
+    return w != PVXWallChat || ![PVXD() boolForKey:kAppWall] || ![PVXD() boolForKey:kChatFollows];
+}
+static void PVXWallUse(PVXWall w, BOOL on) {
+    [PVXD() setBool:on forKey:PVXWallKey(w)];
+    if (w == PVXWallChat && on) [PVXD() setBool:NO forKey:kChatFollows];   // picking one means wanting to see it
+    PVXRefreshSurfaces();
+}
+
 @interface PVXLookCtl : PVMenuController <PHPickerViewControllerDelegate, UIColorPickerViewControllerDelegate>
 @end
 @implementation PVXLookCtl {
-    BOOL _pickApp;   // the photo picker is choosing the whole-app wallpaper
+    PVXWall _picking;   // what the photo picker is open for
 }
 - (void)viewDidLoad { [super viewDidLoad]; self.title = @"Hình nền & kính"; }
-- (PVMenuItem *)wall:(NSString *)title app:(BOOL)app {
-    BOOL set = [PVXD() boolForKey:app ? kAppWall : kWall];
+- (PVMenuItem *)wall:(PVXWall)w {
+    BOOL own = PVXWallOwn(w), app = [PVXD() boolForKey:kAppWall];
     __weak typeof(self) weak = self;
-    PVMenuItem *item = [PVMenuItem row:title symbol:@"photo.fill" tone:PVToneBlue value:set ? @"Đổi" : @"Chọn" tap:^(UIView *from) { [weak chooseWall:app from:from]; }];
-    if (set) item.picture = PVXSmall(app ? PVXAppWallURL() : PVXWallURL());
+    NSString *title = w == PVXWallApp ? @"Nền cả ứng dụng" : w == PVXWallChat ? @"Nền tin nhắn" : @"Nền cuộc gọi";
+    NSString *symbol = w == PVXWallApp ? @"photo.fill" : w == PVXWallChat ? @"bubble.left.and.bubble.right.fill" : @"phone.fill";
+    NSString *value = own ? @"Nền riêng" : w == PVXWallApp ? @"Chọn" : w == PVXWallCall && PVStyleHasCallPicture() ? @"Theo Phong cách" : app ? @"Theo nền chung" : @"Chọn";
+    if (own && w == PVXWallApp) value = @"Đổi";
+    PVMenuItem *item = [PVMenuItem row:title symbol:symbol tone:w == PVXWallApp ? PVToneBlue : w == PVXWallChat ? PVToneTeal : PVToneGreen value:value tap:^(UIView *from) { [weak chooseWall:w from:from]; }];
+    if (own) item.picture = PVXSmall(PVXWallPicture(w));
     return item;
 }
 - (NSArray<PVMenuSection *> *)sections {
     __weak typeof(self) weak = self;
-    BOOL app = [PVXD() boolForKey:kAppWall];
-    NSMutableArray *walls = [NSMutableArray arrayWithObject:[self wall:@"Nền cả ứng dụng" app:YES]];
-    if (app) {
-        [walls addObject:PVXShade(NO)];
-        PVMenuItem *follow = PVXSwitch(@"Khung chat dùng chung nền này", @"bubble.left.and.bubble.right.fill", PVToneGreen, nil, kChatFollows);
-        follow.flip = ^(BOOL on) { PVXSet(kChatFollows, on); dispatch_async(dispatch_get_main_queue(), ^{ [weak refresh]; }); };
-        [walls addObject:follow];
-    }
-    if (!app || ![PVXD() boolForKey:kChatFollows]) {
-        [walls addObject:[self wall:@"Nền riêng cho khung chat" app:NO]];
-        if ([PVXD() boolForKey:kWall]) [walls addObject:PVXShade(YES)];
-    }
+    NSMutableArray *walls = [NSMutableArray arrayWithObject:[self wall:PVXWallApp]];
+    if ([PVXD() boolForKey:kAppWall]) [walls addObject:PVXShade(NO)];
+    [walls addObject:[self wall:PVXWallChat]];
+    if (PVXWallOwn(PVXWallChat)) [walls addObject:PVXShade(YES)];
+    [walls addObject:[self wall:PVXWallCall]];
     NSString *hex = [PVXD() stringForKey:kAccent];
     UIColor *own = PVXHex(hex);
     PVMenuItem *accent = [PVMenuItem row:@"Màu nhấn" symbol:@"paintpalette.fill" tone:PVTonePink value:own ? [@"#" stringByAppendingString:hex] : @"Xanh Zalo" tap:^(UIView *from) { [weak chooseColor]; }];
@@ -816,37 +861,51 @@ static PVMenuItem *PVXShade(BOOL chat) {
         [colours addObject:back];
     }
     return @[
-        [PVMenuSection title:@"Hình nền" style:PVMenuRows items:walls footer:nil],
+        [PVMenuSection title:@"Hình nền" style:PVMenuRows items:walls footer:@"Chỗ nào đặt nền riêng thì dùng nền đó, chỗ còn lại theo nền cả ứng dụng."],
         [PVMenuSection title:@"Màu sắc" style:PVMenuRows items:colours footer:nil],
+        [PVMenuSection title:@"Trang trí" style:PVMenuRows items:@[
+            [PVMenuItem row:@"Bộ biểu tượng cảm xúc" symbol:@"face.smiling.fill" tone:PVToneOrange value:PVFacesName() tap:^(UIView *from) { [weak open:PVFacesController()]; }],
+            [PVMenuItem row:@"Hiệu ứng theo mùa" symbol:@"snowflake" tone:PVToneBlue value:PVSeasonName() tap:^(UIView *from) { [weak open:PVSeasonController()]; }],
+            [PVMenuItem row:@"Biểu tượng ứng dụng" symbol:@"app.badge.fill" tone:PVTonePurple value:PVAppIconName() tap:^(UIView *from) { [weak open:PVAppIconController()]; }],
+        ] footer:nil],
         [PVMenuSection title:@"Kính Liquid Glass" style:PVMenuRows items:@[
+            PVXSwitch(@"Liquid LS", @"sparkles", PVTonePink, @"Kính kiểu của LSNguyen: trong hơn, viên bo tròn, nảy khi chạm", PVLiquidLSKey),
             PVXSwitch(@"Các tab và danh sách", @"rectangle.stack.fill", PVToneTeal, nil, PVInboxGlassKey),
             PVXSwitch(@"Nút trên thanh tiêu đề", @"capsule.fill", PVToneTeal, nil, PVGlassHeaderKey),
             PVXSwitch(@"Bong bóng tin nhắn", @"bubble.left.fill", PVToneTeal, nil, PVGlassBubbleKey),
             PVXSwitch(@"Ô nhập tin nhắn", @"character.cursor.ibeam", PVToneTeal, nil, PVComposerGlassKey),
-        ] footer:@"Kính thật của hệ thống, cần iOS 26 trở lên. Ý tưởng từ ZaloLiquidGlass của LSNguyen."],
+        ] footer:@"Kính thật của hệ thống, cần iOS 26 trở lên. Tắt Liquid LS thì về kính của Zalỏ. Kiểu Liquid LS theo ZaloLiquidGlass của LSNguyen."],
+        [PVMenuSection title:@"Trong khung chat" style:PVMenuRows items:@[
+            PVXSwitch(@"Giờ chính xác đến giây", @"clock.fill", PVToneBlue, @"Dưới tin nhắn. Mở lại chat để thấy", PVUKeySeconds),
+            PVXSwitch(@"Chạm hai lần để chép tin", @"doc.on.doc.fill", PVToneBlue, @"Chỉ tin chữ", PVUKeyTapCopy),
+        ] footer:nil],
         [PVMenuSection title:@"Màn hình" style:PVMenuRows items:@[
             PVXSwitch(@"Thanh tab chỉ có biểu tượng", @"dock.rectangle", PVToneGray, nil, PVGlassIconTabsKey),
             PVXSwitch(@"Giữ màn hình luôn sáng", @"sun.max.fill", PVToneOrange, @"Khi đang mở Zalo; tốn pin hơn", PVUKeyAwake),
         ] footer:nil],
     ];
 }
-- (void)pick:(PHPickerFilter *)filter app:(BOOL)app {
+- (void)pick:(PHPickerFilter *)filter wall:(PVXWall)w {
     PHPickerConfiguration *cfg = [PHPickerConfiguration new]; cfg.filter = filter; cfg.selectionLimit = 1;
     PHPickerViewController *p = [[PHPickerViewController alloc] initWithConfiguration:cfg]; p.delegate = self;
-    _pickApp = app;
+    _picking = w;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self presentViewController:p animated:YES completion:nil]; });
 }
-- (void)chooseWall:(BOOL)app from:(UIView *)from {
-    NSString *onKey = app ? kAppWall : kWall;
-    NSURL *file = app ? PVXAppWallURL() : PVXWallURL(), *vfile = app ? PVXAppWallVideoURL() : PVXWallVideoURL();
-    UIAlertController *s = [UIAlertController alertControllerWithTitle:app ? @"Nền cả ứng dụng" : @"Nền khung chat" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
-    [s addAction:[UIAlertAction actionWithTitle:@"Chọn ảnh" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self pick:PHPickerFilter.imagesFilter app:app]; }]];
-    [s addAction:[UIAlertAction actionWithTitle:@"Chọn video (lặp, tắt tiếng)" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self pick:PHPickerFilter.videosFilter app:app]; }]];
-    if ([PVXD() boolForKey:onKey])
-        [s addAction:[UIAlertAction actionWithTitle:@"Bỏ nền" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
-            [PVXD() setBool:NO forKey:onKey]; PVXRefreshSurfaces();
+- (void)chooseWall:(PVXWall)w from:(UIView *)from {
+    BOOL own = PVXWallOwn(w), app = [PVXD() boolForKey:kAppWall];
+    NSURL *file = PVXWallPicture(w), *film = PVXWallFilm(w);
+    UIAlertController *s = [UIAlertController alertControllerWithTitle:w == PVXWallApp ? @"Nền cả ứng dụng" : w == PVXWallChat ? @"Nền tin nhắn" : @"Nền cuộc gọi" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    [s addAction:[UIAlertAction actionWithTitle:@"Chọn ảnh" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self pick:PHPickerFilter.imagesFilter wall:w]; }]];
+    [s addAction:[UIAlertAction actionWithTitle:@"Chọn video (lặp, tắt tiếng)" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self pick:PHPickerFilter.videosFilter wall:w]; }]];
+    if (!own && w != PVXWallApp && [NSFileManager.defaultManager fileExistsAtPath:file.path])
+        [s addAction:[UIAlertAction actionWithTitle:@"Dùng lại nền riêng đã chọn" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { PVXWallUse(w, YES); [self refresh]; }]];
+    if (own && w != PVXWallApp && app)
+        [s addAction:[UIAlertAction actionWithTitle:@"Theo nền cả ứng dụng" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { PVXWallUse(w, NO); [self refresh]; }]];
+    if (own)
+        [s addAction:[UIAlertAction actionWithTitle:@"Xoá nền này" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+            PVXWallUse(w, NO);
             [NSFileManager.defaultManager removeItemAtURL:file error:nil];
-            [NSFileManager.defaultManager removeItemAtURL:vfile error:nil];
+            [NSFileManager.defaultManager removeItemAtURL:film error:nil];
             [self refresh];
             [PVBookUI toast:@"Đã gỡ nền đã chọn"];
         }]];
@@ -869,7 +928,7 @@ static PVMenuItem *PVXShade(BOOL chat) {
     [self refresh];
     [PVBookUI toast:@"Thoát hẳn Zalỏ rồi mở lại để đổi màu"];
 }
-- (void)savePickedWallpaper:(UIImage *)img app:(BOOL)app {
+- (void)savePickedWallpaper:(UIImage *)img wall:(PVXWall)w {
     if (!img || !isfinite(img.size.width) || !isfinite(img.size.height) || img.size.width<=0 || img.size.height<=0) {
         dispatch_async(dispatch_get_main_queue(),^{ [PVBookUI toast:@"Không tải được ảnh. Hãy thử một ảnh khác."]; });
         return;
@@ -878,16 +937,15 @@ static PVMenuItem *PVXShade(BOOL chat) {
     CGSize s = CGSizeMake(MAX(1,round(img.size.width * k)), MAX(1,round(img.size.height * k)));
     UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat]; fmt.scale = 1; fmt.opaque = YES;
     UIImage *small = [[[UIGraphicsImageRenderer alloc] initWithSize:s format:fmt] imageWithActions:^(UIGraphicsImageRendererContext *ctx) { [img drawInRect:CGRectMake(0, 0, s.width, s.height)]; }];
-    BOOL ok = [UIImageJPEGRepresentation(small, 0.88) writeToURL:app ? PVXAppWallURL() : PVXWallURL() options:NSDataWritingAtomic|NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication error:nil];
-    if (ok) [NSFileManager.defaultManager removeItemAtURL:app ? PVXAppWallVideoURL() : PVXWallVideoURL() error:nil];
+    BOOL ok = [UIImageJPEGRepresentation(small, 0.88) writeToURL:PVXWallPicture(w) options:NSDataWritingAtomic|NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication error:nil];
+    if (ok) [NSFileManager.defaultManager removeItemAtURL:PVXWallFilm(w) error:nil];
     dispatch_async(dispatch_get_main_queue(), ^{
-        // Picking a chat picture means wanting to see it.
-        if (ok) { [PVXD() setBool:YES forKey:app ? kAppWall : kWall]; if (!app) [PVXD() setBool:NO forKey:kChatFollows]; PVXRefreshSurfaces(); }
+        if (ok) PVXWallUse(w, YES);
         [self refresh];
-        [PVBookUI toast:!ok ? @"Không lưu được ảnh" : app ? @"Đã đặt ảnh nền, quay về các tab để xem" : @"Đã đặt ảnh nền, mở một khung chat để xem"];
+        [PVBookUI toast:!ok ? @"Không lưu được ảnh" : w == PVXWallApp ? @"Đã đặt ảnh nền, quay về các tab để xem" : w == PVXWallChat ? @"Đã đặt ảnh nền, mở một khung chat để xem" : @"Đã đặt ảnh nền cuộc gọi"];
     });
 }
-- (void)savePickedVideo:(NSURL *)url app:(BOOL)app {
+- (void)savePickedVideo:(NSURL *)url wall:(PVXWall)w {
     NSNumber *size = nil;
     if (!url.isFileURL || ![url getResourceValue:&size forKey:NSURLFileSizeKey error:nil] ||
         !size.unsignedLongLongValue || size.unsignedLongLongValue > 120ULL*1024*1024) {
@@ -899,12 +957,14 @@ static PVMenuItem *PVXShade(BOOL chat) {
         dispatch_async(dispatch_get_main_queue(),^{ [PVBookUI toast:@"Video không đọc được hoặc được bảo vệ."]; });
         return;
     }
-    NSURL *dst = app ? PVXAppWallVideoURL() : PVXWallVideoURL();
+    NSURL *dst = PVXWallFilm(w);
     NSFileManager *fm = NSFileManager.defaultManager;
     [fm removeItemAtURL:dst error:nil];
     NSError *err = nil;
     BOOL ok = [fm copyItemAtURL:url toURL:dst error:&err];
     if (ok) {
+        dispatch_async(dispatch_get_main_queue(),^{ [PVBookUI toast:@"Đang chuyển video cho nhẹ…"]; });
+        PVWallVideoLighten(dst);
         [fm setAttributes:@{NSFileProtectionKey: NSFileProtectionCompleteUntilFirstUserAuthentication} ofItemAtPath:dst.path error:nil];
         AVAssetImageGenerator *gen = [AVAssetImageGenerator assetImageGeneratorWithAsset:asset];
         gen.appliesPreferredTrackTransform = YES;
@@ -912,25 +972,24 @@ static PVMenuItem *PVXShade(BOOL chat) {
         CGImageRef cg = [gen copyCGImageAtTime:CMTimeMakeWithSeconds(0.1, 600) actualTime:NULL error:nil];
         if (cg) {
             UIImage *poster = [UIImage imageWithCGImage:cg]; CGImageRelease(cg);
-            [UIImageJPEGRepresentation(poster, 0.82) writeToURL:app ? PVXAppWallURL() : PVXWallURL() options:NSDataWritingAtomic|NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication error:nil];
+            [UIImageJPEGRepresentation(poster, 0.82) writeToURL:PVXWallPicture(w) options:NSDataWritingAtomic|NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication error:nil];
         }
     }
     dispatch_async(dispatch_get_main_queue(), ^{
-        // Picking a chat picture means wanting to see it.
-        if (ok) { [PVXD() setBool:YES forKey:app ? kAppWall : kWall]; if (!app) [PVXD() setBool:NO forKey:kChatFollows]; PVXRefreshSurfaces(); }
+        if (ok) PVXWallUse(w, YES);
         [self refresh];
-        [PVBookUI toast:!ok ? @"Không lưu được video nền." : app ? @"Đã đặt video nền cả app" : @"Đã đặt video nền khung chat"];
+        [PVBookUI toast:!ok ? @"Không lưu được video nền." : w == PVXWallApp ? @"Đã đặt video nền cả app" : w == PVXWallChat ? @"Đã đặt video nền tin nhắn" : @"Đã đặt video nền cuộc gọi"];
     });
 }
 - (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
     [picker dismissViewControllerAnimated:YES completion:nil];
     if (!results.count) return;
     NSItemProvider *ip = results.firstObject.itemProvider;
-    BOOL app = _pickApp;
+    PVXWall w = _picking;
     if ([ip hasItemConformingToTypeIdentifier:UTTypeMovie.identifier]) {
         [ip loadFileRepresentationForTypeIdentifier:UTTypeMovie.identifier completionHandler:^(NSURL *url, NSError *err) {
             if (!url || err) { dispatch_async(dispatch_get_main_queue(),^{ [PVBookUI toast:@"Không tải được video đã chọn."]; }); return; }
-            [self savePickedVideo:url app:app];
+            [self savePickedVideo:url wall:w];
         }];
         return;
     }
@@ -952,14 +1011,14 @@ static PVMenuItem *PVXShade(BOOL chat) {
                     if (cg) { decoded = [UIImage imageWithCGImage:cg]; CGImageRelease(cg); }
                 }
             }
-            [self savePickedWallpaper:decoded app:app];
+            [self savePickedWallpaper:decoded wall:w];
         }];
     };
     if ([ip canLoadObjectOfClass:UIImage.class]) {
         [ip loadObjectOfClass:UIImage.class completionHandler:^(id<NSItemProviderReading> obj, NSError *e) {
             UIImage *img = [(id)obj isKindOfClass:UIImage.class] ? (UIImage *)obj : nil;
             if (!e && img && isfinite(img.size.width) && isfinite(img.size.height) && img.size.width>0 && img.size.height>0) {
-                [self savePickedWallpaper:img app:app];
+                [self savePickedWallpaper:img wall:w];
             } else {
                 fallbackFile();
             }
@@ -975,21 +1034,36 @@ UIViewController *PVXPrivacyController(void) { return [PVXPrivacyCtl new]; }
 
 #pragma mark - Settings: Sao lưu & khôi phục
 
+static bool PVXSealTell(void *who, uint64_t done, uint64_t total) { return ((__bridge BOOL (^)(double))who)(total ? (double)done / total : 1); }
+// Locks or opens the file where it lies. Letters with marks are typed in more than one way: one form for all.
+static PVSealAnswer PVXSeal(NSURL *file, NSString *password, BOOL lock, void (^progress)(double), BOOL (^stop)(void)) {
+    BOOL (^tell)(double) = ^BOOL(double f) { if (progress) progress(f); return !(stop && stop()); };
+    const char *path = file.path.fileSystemRepresentation, *word = password.precomposedStringWithCanonicalMapping.UTF8String;
+    return lock ? PVSealLock(path, word, PVXSealTell, (__bridge void *)tell) : PVSealOpen(path, word, PVXSealTell, (__bridge void *)tell);
+}
+
 @interface PVXBackupCtl : PVMenuController <UIDocumentPickerDelegate>
 @end
-@implementation PVXBackupCtl { BOOL _busy; NSString *_status; __weak UIDocumentPickerViewController *_exportPicker; NSURL *_exportFile; }
+@implementation PVXBackupCtl { BOOL _busy; NSString *_status, *_password; __weak UIDocumentPickerViewController *_exportPicker; NSURL *_exportFile; }
 - (void)viewDidLoad { [super viewDidLoad]; self.title = @"Sao lưu và khôi phục"; }
 - (NSArray<PVMenuSection *> *)sections {
     __weak typeof(self) weak = self;
     NSDate *last = [NSUserDefaults.standardUserDefaults objectForKey:@"pv.export.date"];
     PVMenuItem *save = [PVMenuItem row:@"Xuất bản sao lưu (.zip)" symbol:@"archivebox.fill" tone:PVToneGreen value:nil tap:^(UIView *from) { [weak choose:0]; }];
+    PVMenuItem *sealed = [PVMenuItem row:@"Xuất có mật khẩu" symbol:@"lock.doc.fill" tone:PVTonePurple value:nil tap:^(UIView *from) { [weak choosePassword]; }];
+    sealed.detail = _busy && _status ? _status : @"Mã hoá AES-256, chỉ mở được bằng Zalỏ";
+    NSInteger every = PVBackupEvery();
+    PVMenuItem *remind = [PVMenuItem row:@"Nhắc sao lưu" symbol:@"bell.badge.fill" tone:PVToneOrange value:every == 7 ? @"Mỗi tuần" : every == 14 ? @"2 tuần" : every == 30 ? @"Mỗi tháng" : @"Tắt" tap:^(UIView *from) { [weak chooseReminder]; }];
     save.detail = _busy && _status ? _status : [last isKindOfClass:NSDate.class] ?
         [@"Lần gần nhất: " stringByAppendingString:[NSDateFormatter localizedStringFromDate:last dateStyle:NSDateFormatterShortStyle timeStyle:NSDateFormatterShortStyle]] :
         @"Chọn nơi lưu trong Tệp hoặc iCloud Drive";
-    PVMenuItem *back = [PVMenuItem row:@"Khôi phục từ tệp .zip" symbol:@"arrow.down.doc.fill" tone:PVToneBlue value:nil tap:^(UIView *from) { [weak choose:1]; }];
+    PVMenuItem *back = [PVMenuItem row:@"Khôi phục từ tệp" symbol:@"arrow.down.doc.fill" tone:PVToneBlue value:nil tap:^(UIView *from) { [weak choose:1]; }];
     back.detail = _busy && _status ? _status : @"Thay dữ liệu Zalo đang có trên máy";
+    PVMenuItem *drive = [PVMenuItem row:@"Google Drive kèm video, tệp" symbol:@"externaldrive.fill.badge.plus" tone:PVToneBlue value:PVDriveSummary() tap:^(__unused UIView *from) { [weak open:PVDriveController()]; }];
     return @[
-        [PVMenuSection title:@"Sao lưu" style:PVMenuRows items:@[ save ] footer:@"Gói tin nhắn, ảnh, video và cài đặt Zalo thành một tệp .zip. Giữ tệp riêng tư vì có dữ liệu cá nhân.\n\nMáy cần trống dung lượng bằng cỡ dữ liệu Zalo. Từ iOS 26, thoát Zalỏ trong lúc chờ thì sao lưu vẫn chạy tiếp."],
+        [PVMenuSection title:@"Sao lưu" style:PVMenuRows items:@[ save, sealed, remind, drive ] footer:@"Gói tin nhắn, ảnh, video và cài đặt Zalo thành một tệp. Tệp .zip thường thì ai có tệp cũng mở được, nên để nơi khác ngoài iPhone thì dùng mật khẩu. Quên mật khẩu thì không có cách nào mở lại."
+            @"\n\nVideo và ảnh phải từng mở xem trên máy này thì mới có để sao lưu. Tin nào chưa mở, bấm xem một lần rồi hãy sao lưu."
+            @"\n\nMáy cần trống dung lượng bằng cỡ dữ liệu Zalo. Từ iOS 26, thoát Zalỏ trong lúc chờ thì sao lưu vẫn chạy tiếp."],
         [PVMenuSection title:@"Khôi phục" style:PVMenuRows items:@[ back ] footer:@"Đăng nhập đúng tài khoản cũ trước khi khôi phục. Dữ liệu hiện có sẽ bị thay bằng bản sao lưu ở lần mở Zalỏ tiếp theo."],
     ];
 }
@@ -1004,6 +1078,8 @@ UIViewController *PVXPrivacyController(void) { return [PVXPrivacyCtl new]; }
 - (void)choose:(NSInteger)which {
     if (_busy) { [PVBookUI toast:@"Đang xử lý, chờ chút"]; return; }
     if (which == 0) {
+        NSString *password = _password;
+        _password = nil;
         [self setBusy:YES status:@"Đang gom tin nhắn, ảnh, video…"];
         __weak typeof(self) weakSelf = self;
         PVXLongJob *job = [PVXLongJob new];
@@ -1015,6 +1091,18 @@ UIViewController *PVXPrivacyController(void) { return [PVXPrivacyCtl new]; }
                 progress(f, sub);
                 dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf showStatus:[@"Đang sao lưu " stringByAppendingString:sub]]; });
             }, stop);
+            if (zip && password) {
+                dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf showStatus:@"Đang khoá bằng mật khẩu…"]; });
+                PVSealAnswer answer = PVXSeal(zip, password, YES, ^(double f) { progress(f, @"Đang khoá bằng mật khẩu"); }, stop);
+                NSURL *named = [zip.URLByDeletingPathExtension URLByAppendingPathExtension:@"zalobak"];
+                if (answer == PVSealOK && [NSFileManager.defaultManager moveItemAtURL:zip toURL:named error:nil]) zip = named;
+                else {
+                    [NSFileManager.defaultManager removeItemAtURL:zip error:nil];   // half locked, or not locked at all
+                    zip = nil;
+                    problem = answer == PVSealStopped ? @"Đã dừng sao lưu" : @"Không khoá được tệp sao lưu";
+                }
+                PVLog(@"backup: locked=%d", zip != nil);
+            }
             finish(zip != nil);
             dispatch_async(dispatch_get_main_queue(), ^{
                 PVXBackupCtl *me = weakSelf;
@@ -1030,7 +1118,7 @@ UIViewController *PVXPrivacyController(void) { return [PVXPrivacyCtl new]; }
         };
         PVXStartLongJob(@"Sao lưu Zalo", job);
     } else {
-        UIDocumentPickerViewController *p = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[ UTTypeZIP ] asCopy:YES];
+        UIDocumentPickerViewController *p = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[ UTTypeZIP, UTTypeData ] asCopy:YES];
         p.delegate = self;
         [self presentViewController:p animated:YES completion:nil];
     }
@@ -1061,10 +1149,50 @@ UIViewController *PVXPrivacyController(void) { return [PVXPrivacyCtl new]; }
         [NSUserDefaults.standardUserDefaults setObject:NSDate.date forKey:@"pv.export.date"];
         [self.tableView reloadData];
         [PVBookUI toast:@"Đã xuất tệp sao lưu"];
+        PVBackupRemind();
     }
 }
+- (void)choosePassword {
+    if (_busy) { [PVBookUI toast:@"Đang xử lý, chờ chút"]; return; }
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Mật khẩu bản sao lưu" message:@"Ít nhất 6 ký tự. Ghi lại ở nơi an toàn: Zalỏ không lưu mật khẩu và không lấy lại được." preferredStyle:UIAlertControllerStyleAlert];
+    for (NSString *hint in @[ @"Mật khẩu", @"Nhập lại" ])
+        [a addTextFieldWithConfigurationHandler:^(UITextField *f) { f.placeholder = hint; f.secureTextEntry = YES; f.textContentType = UITextContentTypePassword; }];
+    __weak UIAlertController *weak = a;
+    [a addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Sao lưu" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        NSString *one = weak.textFields[0].text, *two = weak.textFields[1].text;
+        if (one.length < 6) { [PVBookUI toast:@"Mật khẩu cần ít nhất 6 ký tự"]; return; }
+        if (![one isEqualToString:two]) { [PVBookUI toast:@"Hai lần nhập không giống nhau"]; return; }
+        self->_password = one;
+        [self choose:0];
+    }]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+- (void)chooseReminder {
+    __weak typeof(self) weak = self;
+    NSMutableArray *items = [NSMutableArray array];
+    for (NSArray *one in @[ @[ @"Mỗi tuần", @7 ], @[ @"Hai tuần một lần", @14 ], @[ @"Mỗi tháng", @30 ], @[ @"Tắt", @0 ] ]) {
+        PVMenuItem *item = [PVMenuItem row:one[0] symbol:[one[1] intValue] ? @"bell.fill" : @"bell.slash.fill" tone:[one[1] intValue] ? PVToneOrange : PVToneGray value:PVBackupEvery() == [one[1] intValue] ? @"đang chọn" : nil
+            tap:^(UIView *from) { PVSetBackupEvery([one[1] intValue]); [weak refresh]; }];
+        item.leaves = NO;
+        [items addObject:item];
+    }
+    PVMenuPresent(self, @"Nhắc sao lưu", @[ [PVMenuSection title:nil style:PVMenuRows items:items footer:@"iPhone hiện thông báo lúc 20 giờ, tính từ lần sao lưu gần nhất."] ]);
+}
 - (void)restoreFrom:(NSURL *)u {
-    [self setBusy:YES status:@"Đang giải nén bản sao lưu…"];
+    BOOL scoped = [u startAccessingSecurityScopedResource];
+    BOOL sealed = PVSealedFile(u.path.fileSystemRepresentation);
+    if (scoped) [u stopAccessingSecurityScopedResource];
+    if (!sealed) { [self unpack:u password:nil]; return; }
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Bản sao lưu có mật khẩu" message:nil preferredStyle:UIAlertControllerStyleAlert];
+    [a addTextFieldWithConfigurationHandler:^(UITextField *f) { f.placeholder = @"Mật khẩu"; f.secureTextEntry = YES; }];
+    __weak UIAlertController *weak = a;
+    [a addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:^(UIAlertAction *x) { [NSFileManager.defaultManager removeItemAtURL:u error:nil]; }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Tiếp tục" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { [self unpack:u password:weak.textFields.firstObject.text ?: @""]; }]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+- (void)unpack:(NSURL *)u password:(NSString *)password {
+    [self setBusy:YES status:password ? @"Đang kiểm tra mật khẩu…" : @"Đang giải nén bản sao lưu…"];
     __weak typeof(self) weakSelf = self;
     PVXLongJob *job = [PVXLongJob new];
     job.work = ^(void (^progress)(double, NSString *), BOOL (^stop)(void), void (^finish)(BOOL)) {
@@ -1072,7 +1200,21 @@ UIViewController *PVXPrivacyController(void) { return [PVXPrivacyCtl new]; }
         NSURL *stage = [[PVXHome() URLByAppendingPathComponent:@"Library"] URLByAppendingPathComponent:@"PVRestore" isDirectory:YES];
         [NSFileManager.defaultManager removeItemAtURL:stage error:nil];
         NSString *problem = nil; NSUInteger n = 0;
-        BOOL ok = PVXUnzip(u, stage, &n, &problem, ^(unsigned long long d, unsigned long long t) {
+        PVSealAnswer answer = password ? PVXSeal(u, password, NO, ^(double f) { progress(f / 2, @"Đang mở khoá"); }, stop) : PVSealOK;
+        if (answer == PVSealWrong) {             // the file is as it was: ask once more
+            if (scoped) [u stopAccessingSecurityScopedResource];
+            finish(NO);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                PVXBackupCtl *me = weakSelf;
+                if (!me) { [NSFileManager.defaultManager removeItemAtURL:u error:nil]; return; }
+                [me setBusy:NO status:nil];
+                [PVBookUI toast:@"Sai mật khẩu, hoặc tệp đã bị hỏng"];
+                [me restoreFrom:u];
+            });
+            return;
+        }
+        if (answer != PVSealOK) problem = answer == PVSealStopped ? @"Đã dừng khôi phục" : @"Không mở khoá được tệp";
+        BOOL ok = answer == PVSealOK && PVXUnzip(u, stage, &n, &problem, ^(unsigned long long d, unsigned long long t) {
             double f = t ? (double)d / t : 0;
             NSString *sub = [NSString stringWithFormat:@"%.0f%% · %.0f / %.0f MB", f * 100, d / 1048576.0, t / 1048576.0];
             progress(f, sub);
